@@ -2790,7 +2790,27 @@ mark.b-highlight {
   color: #b91c1c;
 }
 .b-history-subject-tabs {
-  margin-bottom: 16px;
+  margin-top: 0;
+  margin-bottom: 0;
+  border-bottom: 0;
+  position: relative;
+  z-index: 2;
+}
+.b-history-subject-tabs .b-setup-tab {
+  border-color: #d8dee4;
+  border-bottom: 1px solid #d8dee4;
+  border-radius: 10px 10px 0 0;
+  padding: 10px 22px;
+  margin-bottom: -1px;
+}
+.b-history-subject-tabs .b-setup-tab.active {
+  background: #ffffff;
+  border-color: #d8dee4;
+  border-bottom-color: #ffffff;
+}
+.b-history-subject-tabs + .card {
+  margin-top: 0;
+  border-top-left-radius: 0;
 }
 .b-history-summary-grid {
   display: grid;

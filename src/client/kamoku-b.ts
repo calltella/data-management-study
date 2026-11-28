@@ -385,11 +385,11 @@ function renderSetupView(ctx: KamokuBContext): void {
         <p class="muted">問題を選んで、自分のペースで科目Bのケース演習に取り組めます。</p>
       </div>
     </div>
+    ${noticeText ? `<div role="status" class="notice">${esc(noticeText)}</div>` : ""}
     <div class="b-setup-tabs b-history-subject-tabs" role="tablist" aria-label="出題の科目切替">
       <button type="button" role="tab" class="b-setup-tab" data-b-switch-subject="a" aria-selected="false">科目A</button>
       <button type="button" role="tab" class="b-setup-tab active" data-b-switch-subject="b" aria-selected="true">科目B</button>
     </div>
-    ${noticeText ? `<div role="status" class="notice">${esc(noticeText)}</div>` : ""}
     <form id="b-practice-form" class="card setup">
       <div class="setup-heading">
         <h2>出題条件</h2>
