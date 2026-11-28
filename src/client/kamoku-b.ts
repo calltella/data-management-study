@@ -138,7 +138,8 @@ function startTimer(item: BExerciseItem): void {
 
 function formatRichText(text: string): string {
   const escaped = esc(text);
-  const withSlots = escaped.replace(
+  const withBold = escaped.replace(/\*\*([^*]+)\*\*/gu, "<strong>$1</strong>");
+  const withSlots = withBold.replace(
     /【\s*([a-zA-Z0-9ａ-ｚＡ-Ｚ０-９]+)\s*】/gu,
     (_m, slot: string) => `<span class="b-slot-pill">【 ${slot} 】</span>`,
   );
@@ -834,7 +835,7 @@ function renderExplanationSection(
     </div>
 
     <div class="b-exp-meta">
-      <p class="small"><strong>出題趣旨：</strong>${esc(c.exam_intent)}</p>
+      <div class="small"><strong>出題趣旨：</strong>${formatRichText(c.exam_intent)}</div>
     </div>
 
     <div class="b-exp-block">
@@ -851,7 +852,7 @@ function renderExplanationSection(
 
     ${
       q.explanation.practice_tip
-        ? `<div class="b-exp-tip"><strong>解法のポイント：</strong>${esc(q.explanation.practice_tip)}</div>`
+        ? `<div class="b-exp-tip"><strong>解法のポイント：</strong><div class="explanation-body">${renderExplanationMarkdown(q.explanation.practice_tip)}</div></div>`
         : ""
     }
 
