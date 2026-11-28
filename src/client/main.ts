@@ -21,7 +21,12 @@ import { bindWhiteboard, whiteboardToggle } from "./whiteboard.ts";
 import { supplementalChoiceExplanations } from "./choice-explanations.ts";
 import { likelihoodLabels, questionLikelihood } from "./question-likelihood.ts";
 import { renderExplanationMarkdown } from "./markdown.ts";
-import { cleanupKamokuB, renderKamokuB } from "./kamoku-b.ts";
+import {
+  buildKamokuBHistoryMarkup,
+  cleanupKamokuB,
+  renderKamokuB,
+  startKamokuBSingleCase,
+} from "./kamoku-b.ts";
 const app = document.querySelector<HTMLDivElement>("#app")!;
 const esc = (v: unknown) =>
   String(v ?? "").replace(
@@ -59,6 +64,7 @@ const questionOrigins = [
 ] as const;
 let selectedOrigins: string[] = questionOrigins.map(([origin]) => origin);
 let historyCategory = "";
+let historySubject: "a" | "b" = "a";
 type AccountTab = "password" | "data" | "account" | "history";
 let accountTab: AccountTab = "password";
 const adminFilters = {
@@ -138,7 +144,7 @@ function isKamokuBRoute(): boolean {
 }
 function header() {
   const onB = isKamokuBRoute();
-  return `<header><a class="brand" href="#login">${icon}<span>DM STUDY</span></a><div class="subject-switcher" role="navigation" aria-label="科目切替"><a href="#practice" class="subject-tab${!onB ? " active" : ""}">科目A</a><a href="#b-practice" class="subject-tab${onB ? " active" : ""}">科目B</a></div><nav><a href="${onB ? "#b-practice" : "#practice"}">学習する</a>${session ? '<a href="#history">学習履歴</a><a href="#account">マイページ</a>' : '<a href="#login">ログイン</a>'}${admin ? '<a href="#admin">管理者</a>' : ""}</nav></header>`;
+  return `<header><a class="brand" href="#login">${icon}<span>DM STUDY</span></a><nav><a href="${onB ? "#b-practice" : "#practice"}">学習する</a>${session ? '<a href="#history">学習履歴</a><a href="#account">マイページ</a>' : '<a href="#login">ログイン</a>'}${admin ? '<a href="#admin">管理者</a>' : ""}</nav></header>`;
 }
 const adminImageUrls = new Set<string>();
 function releaseAdminImages() {
@@ -299,7 +305,7 @@ function practice() {
     return;
   }
   render(
-    `<div class="section-heading"><div><h1>今日の学習を始めましょう。</h1><p class="muted">分野を選んで、自分のペースで取り組めます。</p></div></div><form id="practice-form" class="card setup"><div class="setup-heading"><h2>出題条件</h2><span class="small muted">公開問題 ${questions.length}問</span></div><fieldset class="practice-origins"><legend>問題の種類</legend>${questionOrigins.map(([origin, label]) => `<label class="check"><input type="checkbox" name="origin" value="${origin}" ${selectedOrigins.includes(origin) ? "checked" : ""}>${label}</label>`).join("")}</fieldset><div class="categories">${categoryOptions()}<div class="category-controls"><div class="settings"><label class="count-setting">出題数<select name="count">${[10, 15, 20, 25, 30, 0].map((n) => `<option value="${n}" ${count === n ? "selected" : ""}>${n || "全部"}</option>`).join("")}</select></label><label class="check"><input name="shuffle" type="checkbox" ${shuffle ? "checked" : ""}>選択肢を並べ替える</label><label class="check"><input name="wrong" type="checkbox" ${wrong ? "checked" : ""} ${!session ? "disabled" : ""}>最後の回答が不正解の問題だけ</label></div><div class="category-actions"><button type="button" class="secondary" data-category-selection="all">全選択</button><button type="button" class="secondary" data-category-selection="none">全解除</button></div></div></div><section class="setup-guidance muted likelihood-guide" aria-labelledby="likelihood-guide-title"><p><strong id="likelihood-guide-title">AIの出題予想</strong>　IPAの科目Aシラバス案と公式サンプル問題をもとに、科目Aとの関連度を5段階で評価しています。</p>
+    `<div class="section-heading"><div><h1>今日の学習を始めましょう。</h1><p class="muted">分野を選んで、自分のペースで取り組めます。</p></div></div><div class="b-setup-tabs b-history-subject-tabs" role="tablist" aria-label="出題の科目切替"><button type="button" role="tab" class="b-setup-tab active" data-practice-subject="a" aria-selected="true">科目A</button><button type="button" role="tab" class="b-setup-tab" data-practice-subject="b" aria-selected="false">科目B</button></div><form id="practice-form" class="card setup"><div class="setup-heading"><h2>出題条件</h2><span class="small muted">公開問題 ${questions.length}問</span></div><fieldset class="practice-origins"><legend>問題の種類</legend>${questionOrigins.map(([origin, label]) => `<label class="check"><input type="checkbox" name="origin" value="${origin}" ${selectedOrigins.includes(origin) ? "checked" : ""}>${label}</label>`).join("")}</fieldset><div class="categories">${categoryOptions()}<div class="category-controls"><div class="settings"><label class="count-setting">出題数<select name="count">${[10, 15, 20, 25, 30, 0].map((n) => `<option value="${n}" ${count === n ? "selected" : ""}>${n || "全部"}</option>`).join("")}</select></label><label class="check"><input name="shuffle" type="checkbox" ${shuffle ? "checked" : ""}>選択肢を並べ替える</label><label class="check"><input name="wrong" type="checkbox" ${wrong ? "checked" : ""} ${!session ? "disabled" : ""}>最後の回答が不正解の問題だけ</label></div><div class="category-actions"><button type="button" class="secondary" data-category-selection="all">全選択</button><button type="button" class="secondary" data-category-selection="none">全解除</button></div></div></div><section class="setup-guidance muted likelihood-guide" aria-labelledby="likelihood-guide-title"><p><strong id="likelihood-guide-title">AIの出題予想</strong>　IPAの科目Aシラバス案と公式サンプル問題をもとに、科目Aとの関連度を5段階で評価しています。</p>
     <details>
       <summary>5段階の意味を見る</summary>
       <dl>
@@ -311,6 +317,11 @@ function practice() {
       </dl>
     </details></section><div class="setup-actions"><button type="submit">最初から出題する</button>${session ? '<button type="button" data-action="resume" class="secondary">中断している問題から再開</button>' : ""}</div></form>`,
   );
+  document
+    .querySelector<HTMLButtonElement>('[data-practice-subject="b"]')
+    ?.addEventListener("click", () => {
+      location.hash = "b-practice";
+    });
   const categoryInputs = Array.from(
     document.querySelectorAll<HTMLInputElement>('input[name="category"]'),
   );
@@ -874,11 +885,46 @@ async function history() {
     location.hash = "login";
     return;
   }
-  const sections = await buildHistoryMarkup();
+  const kamokuBCtx = {
+    render,
+    isAdmin: () => admin,
+    isLoggedIn: () => Boolean(session),
+    isConfigured: () => configured,
+    request,
+  };
+  const tabs = `<div class="b-setup-tabs b-history-subject-tabs" role="tablist" aria-label="履歴の科目切替">
+    <button type="button" role="tab" class="b-setup-tab${historySubject === "a" ? " active" : ""}" data-history-subject="a" aria-selected="${historySubject === "a"}">科目A</button>
+    <button type="button" role="tab" class="b-setup-tab${historySubject === "b" ? " active" : ""}" data-history-subject="b" aria-selected="${historySubject === "b"}">科目B（有料問題）</button>
+  </div>`;
+  const sections =
+    historySubject === "b"
+      ? await buildKamokuBHistoryMarkup(kamokuBCtx)
+      : await buildHistoryMarkup();
   render(
-    `<div class="section-heading"><h1>学習履歴</h1><p class="muted">自分の回答と、分野別の理解度を確認できます。</p></div>${sections}`,
+    `<div class="section-heading"><h1>学習履歴</h1><p class="muted">自分の回答と、分野別の理解度を確認できます。</p></div>${tabs}${sections}`,
   );
-  bindHistoryEvents(history);
+  document
+    .querySelectorAll<HTMLButtonElement>("[data-history-subject]")
+    .forEach((btn) => {
+      btn.onclick = () => {
+        historySubject = btn.dataset.historySubject === "b" ? "b" : "a";
+        void guard(history);
+      };
+    });
+  if (historySubject === "a") {
+    bindHistoryEvents(history);
+  } else {
+    document
+      .querySelectorAll<HTMLButtonElement>("[data-b-history-retry]")
+      .forEach((btn) => {
+        btn.onclick = () =>
+          void guard(async () => {
+            const caseId = btn.dataset.bHistoryRetry!;
+            location.hash = "b-practice";
+            await startKamokuBSingleCase(caseId, kamokuBCtx);
+          });
+      });
+  }
 }
 const timestamp = new Intl.DateTimeFormat("ja-JP", {
   timeZone: "Asia/Tokyo",
@@ -1593,10 +1639,12 @@ async function route() {
   const path = location.hash.slice(1).split("?")[0];
   await guard(async () => {
     if (path === "b-practice") {
-      renderKamokuB({
+      await renderKamokuB({
         render,
         isAdmin: () => admin,
         isLoggedIn: () => Boolean(session),
+        isConfigured: () => configured,
+        request,
       });
       return;
     }

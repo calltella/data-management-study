@@ -33,6 +33,14 @@ const allowed = new Set([
   "admin_question_difficulty",
   "admin_save_question_difficulty",
   "prepare_account_deletion",
+  "b_catalog",
+  "b_reveal_case",
+  "b_start_exercise",
+  "b_active_exercise",
+  "b_suspend_exercise",
+  "b_submit_answer",
+  "b_latest_status",
+  "b_history",
 ]);
 export default {
   async fetch(request: Request, env: AppEnvironment): Promise<Response> {

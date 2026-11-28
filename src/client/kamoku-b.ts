@@ -1,14 +1,18 @@
 import {
   formatElapsed,
-  includesBCategory,
   matchesMatrixFilter,
   matrixColumnValues,
   type BCase,
+  type BCatalogResponse,
   type BCategory,
   type BExercise,
   type BExerciseItem,
+  type BHistoryResponse,
+  type BLatestStatusResponse,
   type BQuestion,
+  type BRevealResponse,
   type BScenarioBlock,
+  type BSubmitAnswerResponse,
 } from "../model-b.ts";
 import { bCategories, bPlannedPaidSummary, bSampleCases } from "../kamoku-b-samples.ts";
 import { renderExplanationMarkdown } from "./markdown.ts";
@@ -18,6 +22,8 @@ export interface KamokuBContext {
   render: (content: string) => void;
   isAdmin: () => boolean;
   isLoggedIn: () => boolean;
+  isConfigured: () => boolean;
+  request: <T>(name: string, args?: Record<string, unknown>) => Promise<T>;
 }
 
 const esc = (v: unknown) =>
@@ -28,6 +34,19 @@ const esc = (v: unknown) =>
         c
       ]!,
   );
+
+// カタログ状態（Supabase連携時はDBから取得、未設定時はローカルサンプル）
+let loadedCategories: BCategory[] = bCategories;
+let loadedCases: BCase[] = bSampleCases;
+let paidTotalCount = bSampleCases.filter(
+  (c) => c.published && c.access_tier === "paid",
+).length;
+let hasPaidAccess = false;
+let usingRemoteDb = false;
+let latestStatus: BLatestStatusResponse = {
+  has_active_exercise: false,
+  cases: {},
+};
 
 // 画面状態（セッション中保持）
 let activeSetupTab: "sample" | "original" = "sample";
@@ -44,15 +63,21 @@ let mobileTab: "case" | "question" = "case";
 let wideCaseMode = false;
 let markerEnabled = false;
 let timerPaused = false;
+let timerEverPaused = false;
+let autoPaused = false;
 let elapsedSeconds = 0;
 let timerHandle: number | null = null;
+let visibilityBound = false;
 let noticeText = "";
+let revealing = false;
 
-// 問題ごとの一時的な思考補助状態
-const eliminatedChoicesMap = new WeakMap<BExerciseItem, Set<number>>();
-const eliminatedCandidatesMap = new WeakMap<BExerciseItem, Set<string>>();
-const slotFiltersMap = new WeakMap<BExerciseItem, Record<number, string>>();
+// 設問ごとの一時的な思考補助状態（key: `${item.id}:${question.id}`）
+const eliminatedChoicesMap = new Map<string, Set<number>>();
+const eliminatedCandidatesMap = new Map<string, Set<string>>();
+const slotFiltersMap = new Map<string, Record<number, string>>();
 const markedScenarioHtmlMap = new WeakMap<BExerciseItem, string>();
+
+const qStateKey = (item: BExerciseItem, q: BQuestion) => `${item.id}:${q.id}`;
 
 const difficultyLabels: Record<1 | 2 | 3, string> = {
   1: "基礎",
@@ -62,11 +87,20 @@ const difficultyLabels: Record<1 | 2 | 3, string> = {
 
 const tableIconSvg = `<svg class="b-table-icon" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><line x1="1.5" y1="6.2" x2="14.5" y2="6.2"/><line x1="6" y1="6.2" x2="6" y2="13.5"/><line x1="10.5" y1="6.2" x2="10.5" y2="13.5"/></svg>`;
 
+function onVisibilityChange(): void {
+  autoPaused = document.visibilityState === "hidden";
+}
+
 export function cleanupKamokuB(): void {
   if (timerHandle !== null) {
     window.clearInterval(timerHandle);
     timerHandle = null;
   }
+  if (visibilityBound) {
+    document.removeEventListener("visibilitychange", onVisibilityChange);
+    visibilityBound = false;
+  }
+  autoPaused = false;
 }
 
 export function isKamokuBActive(): boolean {
@@ -85,8 +119,13 @@ function startTimer(item: BExerciseItem): void {
   if (!currentExercise?.show_timer) return;
   const q = item.case_data.questions[currentQuestionIndex];
   if (!q || item.answers[q.id]) return;
+  if (!visibilityBound) {
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    visibilityBound = true;
+  }
+  autoPaused = document.visibilityState === "hidden";
   timerHandle = window.setInterval(() => {
-    if (timerPaused) return;
+    if (timerPaused || autoPaused) return;
     elapsedSeconds += 1;
     const display = document.querySelector<HTMLElement>("[data-b-timer-text]");
     if (display) {
@@ -166,34 +205,106 @@ function renderScenarioBlock(block: BScenarioBlock): string {
 }
 
 function categoryNameById(id: string): string {
-  const c = bCategories.find((cat) => cat.id === id);
+  const c = loadedCategories.find((cat) => cat.id === id);
   return c ? `${c.code}. ${c.name}` : id;
+}
+
+async function loadBCatalog(ctx: KamokuBContext): Promise<void> {
+  if (!ctx.isConfigured()) {
+    loadedCategories = bCategories;
+    loadedCases = bSampleCases;
+    paidTotalCount = bSampleCases.filter(
+      (c) => c.published && c.access_tier === "paid",
+    ).length;
+    hasPaidAccess = ctx.isAdmin();
+    usingRemoteDb = false;
+    return;
+  }
+  try {
+    const res = await ctx.request<BCatalogResponse>("b_catalog");
+    loadedCategories = res.categories.length ? res.categories : bCategories;
+    loadedCases = res.cases;
+    paidTotalCount = res.paid_total_count;
+    hasPaidAccess = res.has_paid_access;
+    usingRemoteDb = true;
+    const availableIds = new Set(loadedCases.map((c) => c.id));
+    selectedCaseIds = selectedCaseIds.filter((id) => availableIds.has(id));
+    if (!selectedCaseIds.length) {
+      selectedCaseIds = loadedCases
+        .filter((c) => c.access_tier === "free")
+        .map((c) => c.id);
+    }
+    if (ctx.isLoggedIn() && hasPaidAccess) {
+      try {
+        latestStatus = await ctx.request<BLatestStatusResponse>("b_latest_status");
+      } catch {
+        latestStatus = { has_active_exercise: false, cases: {} };
+      }
+    } else {
+      latestStatus = { has_active_exercise: false, cases: {} };
+    }
+  } catch {
+    // 科目Bテーブル未適用時はローカルサンプルへ安全にフォールバック
+    loadedCategories = bCategories;
+    loadedCases = bSampleCases;
+    paidTotalCount = bSampleCases.filter(
+      (c) => c.published && c.access_tier === "paid",
+    ).length;
+    hasPaidAccess = ctx.isAdmin();
+    usingRemoteDb = false;
+    latestStatus = { has_active_exercise: false, cases: {} };
+  }
+}
+
+async function ensureCaseRevealed(
+  c: BCase,
+  ctx: KamokuBContext,
+): Promise<void> {
+  const needsReveal = c.questions.some(
+    (q) => q.correct_choice_id == null || q.explanation == null,
+  );
+  if (!needsReveal || !usingRemoteDb) return;
+  const res = await ctx.request<BRevealResponse>("b_reveal_case", {
+    target_case_id: c.id,
+  });
+  const revealMap = new Map(res.questions.map((rq) => [rq.id, rq]));
+  for (const q of c.questions) {
+    const revealed = revealMap.get(q.id);
+    if (revealed) {
+      q.correct_choice_id = revealed.correct_choice_id;
+      q.explanation = revealed.explanation;
+    }
+  }
 }
 
 function renderSetupView(ctx: KamokuBContext): void {
   stopTimer();
-  const isAdmin = ctx.isAdmin();
-  const sampleCases = bSampleCases.filter(
+  const canAccessPaid = usingRemoteDb ? hasPaidAccess : ctx.isAdmin();
+  const sampleCases = loadedCases.filter(
     (c) => c.published && c.origin === "ipa_sample" && c.access_tier === "free",
   );
-  const originalFreeCases = bSampleCases.filter(
+  const originalFreeCases = loadedCases.filter(
     (c) => c.published && c.origin === "ai_original" && c.access_tier === "free",
   );
-  const originalPaidCases = bSampleCases.filter(
+  const originalPaidCases = loadedCases.filter(
     (c) => c.published && c.origin === "ai_original" && c.access_tier === "paid",
   );
-  const visibleOriginalCases = isAdmin
+  const visibleOriginalCases = canAccessPaid
     ? [...originalFreeCases, ...originalPaidCases]
     : originalFreeCases;
   const activeCases =
     activeSetupTab === "sample" ? sampleCases : visibleOriginalCases;
-  const majors = bCategories.filter((c) => c.level === 1);
+  const majors = loadedCategories.filter((c) => c.level === 1);
 
   const renderCaseRows = (list: BCase[], showTierBadge = false) => `
     <div class="b-case-select-list">
       ${list
-        .map(
-          (c) => `<div class="b-case-select-row">
+        .map((c) => {
+          const st = c.access_tier === "paid" ? latestStatus.cases[c.id] : undefined;
+          const statusChip = st
+            ? `<span class="b-history-chip ${st.all_correct ? "correct" : "incorrect"}">${st.all_correct ? "✓ 正解" : "× 要復習"}${st.last_elapsed_seconds != null ? ` (${formatElapsed(st.last_elapsed_seconds)})` : ""}</span>`
+            : "";
+          return `<div class="b-case-select-row">
             <label class="b-case-select-label">
               <input type="checkbox" name="b-case" value="${esc(c.id)}" ${selectedCaseIds.includes(c.id) ? "checked" : ""}>
               <div class="b-case-select-title-line">
@@ -205,12 +316,13 @@ function renderSetupView(ctx: KamokuBContext): void {
                     : ""
                 }
                 <strong>${esc(c.title)}</strong>
+                ${statusChip}
                 <span class="small muted">目安 ${c.estimated_minutes}分 ／ ${difficultyLabels[c.difficulty_level]}</span>
               </div>
             </label>
             <button type="button" class="secondary b-tiny-btn b-case-direct-btn" data-b-direct-case="${esc(c.id)}">この問題を解く</button>
-          </div>`,
-        )
+          </div>`;
+        })
         .join("")}
     </div>
     <div class="category-controls">
@@ -247,7 +359,7 @@ function renderSetupView(ctx: KamokuBContext): void {
     <div class="b-paid-panel${visibleOriginalCases.length ? " b-paid-panel-divided" : ""}">
       <div class="b-paid-panel-head">
         <span class="b-badge b-badge-paid">有料プラン（準備中）</span>
-        <strong>${!isAdmin && originalPaidCases.length ? `🔒 有料オリジナル問題 ${originalPaidCases.length}問収録済み（有料会員向けに公開予定）` : "今後の追加予定"}</strong>
+        <strong>${!canAccessPaid && paidTotalCount ? `🔒 有料オリジナル問題 ${paidTotalCount}問収録済み（有料会員向けに公開予定）` : "今後の追加予定"}</strong>
       </div>
       <p class="small muted">${esc(bPlannedPaidSummary.description)}</p>
       <ul class="b-plan-list small">
@@ -273,6 +385,10 @@ function renderSetupView(ctx: KamokuBContext): void {
         <p class="muted">問題を選んで、自分のペースで科目Bのケース演習に取り組めます。</p>
       </div>
     </div>
+    <div class="b-setup-tabs b-history-subject-tabs" role="tablist" aria-label="出題の科目切替">
+      <button type="button" role="tab" class="b-setup-tab" data-b-switch-subject="a" aria-selected="false">科目A</button>
+      <button type="button" role="tab" class="b-setup-tab active" data-b-switch-subject="b" aria-selected="true">科目B</button>
+    </div>
     ${noticeText ? `<div role="status" class="notice">${esc(noticeText)}</div>` : ""}
     <form id="b-practice-form" class="card setup">
       <div class="setup-heading">
@@ -285,7 +401,7 @@ function renderSetupView(ctx: KamokuBContext): void {
           IPA公式サンプル（無料）
         </button>
         <button type="button" role="tab" class="b-setup-tab${activeSetupTab === "original" ? " active" : ""}" data-b-setup-tab="original" aria-selected="${activeSetupTab === "original"}">
-          オリジナル演習問題（AI作成・${isAdmin ? `全${visibleOriginalCases.length}問` : `無料体験${originalFreeCases.length}問`}）
+          オリジナル演習問題（AI作成・${canAccessPaid ? `全${visibleOriginalCases.length}問` : `無料体験${originalFreeCases.length}問`}）
         </button>
       </div>
 
@@ -297,6 +413,7 @@ function renderSetupView(ctx: KamokuBContext): void {
         activeCases.length
           ? `<div class="setup-actions">
               <button type="submit">選択した問題を出題する</button>
+              ${activeSetupTab === "original" && latestStatus.has_active_exercise ? '<button type="button" class="secondary" data-b-resume-exercise>中断している有料演習を再開</button>' : ""}
             </div>`
           : ""
       }
@@ -304,6 +421,12 @@ function renderSetupView(ctx: KamokuBContext): void {
   `);
 
   noticeText = "";
+
+  document
+    .querySelector<HTMLButtonElement>('[data-b-switch-subject="a"]')
+    ?.addEventListener("click", () => {
+      location.hash = "practice";
+    });
 
   document
     .querySelectorAll<HTMLButtonElement>("[data-b-setup-tab]")
@@ -341,6 +464,12 @@ function renderSetupView(ctx: KamokuBContext): void {
   });
 
   document
+    .querySelector<HTMLButtonElement>("[data-b-resume-exercise]")
+    ?.addEventListener("click", () => {
+      void resumeActiveExercise(ctx);
+    });
+
+  document
     .querySelectorAll<HTMLButtonElement>("[data-b-direct-case]")
     .forEach((btn) => {
       btn.onclick = () => {
@@ -352,7 +481,7 @@ function renderSetupView(ctx: KamokuBContext): void {
         const target = activeCases.find(
           (c) => c.id === btn.dataset.bDirectCase,
         );
-        if (target) startExerciseWithCases([target], ctx);
+        if (target) void startExerciseWithCases([target], ctx);
       };
     });
 
@@ -374,28 +503,113 @@ function renderSetupView(ctx: KamokuBContext): void {
       renderSetupView(ctx);
       return;
     }
-    startExerciseWithCases(selected, ctx);
+    void startExerciseWithCases(selected, ctx);
   });
 }
 
-function startExerciseWithCases(cases: BCase[], ctx: KamokuBContext): void {
+function hydrateServerExercise(raw: BExercise): BExercise {
+  return {
+    ...raw,
+    persisted: true,
+    items: raw.items.map((it) => ({
+      ...it,
+      answers: it.answers ?? {},
+      revealed: false,
+      revealedQuestions: {},
+    })),
+  };
+}
+
+async function resumeActiveExercise(ctx: KamokuBContext): Promise<void> {
+  try {
+    const raw = await ctx.request<BExercise | null>("b_active_exercise");
+    if (!raw || !raw.items.length) {
+      noticeText = "中断中の有料演習はありません。";
+      latestStatus.has_active_exercise = false;
+      renderSetupView(ctx);
+      return;
+    }
+    currentExercise = hydrateServerExercise(raw);
+    showTimer = currentExercise.show_timer;
+    enableSlotFilter = currentExercise.enable_slot_filter;
+    // 最初の未回答ケース＆未回答設問へジャンプ
+    let startCaseIdx = 0;
+    let startQIdx = 0;
+    for (let i = 0; i < currentExercise.items.length; i++) {
+      const it = currentExercise.items[i]!;
+      const qIdx = it.case_data.questions.findIndex((sq) => !it.answers[sq.id]);
+      if (qIdx >= 0) {
+        startCaseIdx = i;
+        startQIdx = qIdx;
+        break;
+      }
+    }
+    currentIndex = startCaseIdx;
+    currentQuestionIndex = startQIdx;
+    draftChoiceId = null;
+    mobileTab = "case";
+    markerEnabled = false;
+    timerPaused = false;
+    timerEverPaused = false;
+    elapsedSeconds = currentExercise.items[startCaseIdx]?.elapsed_seconds ?? 0;
+    renderExerciseView(ctx);
+  } catch (err) {
+    noticeText =
+      err instanceof Error ? err.message : "演習の再開に失敗しました。";
+    renderSetupView(ctx);
+  }
+}
+
+async function startExerciseWithCases(
+  cases: BCase[],
+  ctx: KamokuBContext,
+): Promise<void> {
+  const canAccessPaid = usingRemoteDb ? hasPaidAccess : ctx.isAdmin();
   const allowedCases = cases.filter(
-    (c) => c.access_tier === "free" || ctx.isAdmin(),
+    (c) => c.access_tier === "free" || canAccessPaid,
   );
   if (!allowedCases.length) {
     noticeText = "有料問題は現在、管理者アカウントのみ閲覧・演習できます。";
     renderSetupView(ctx);
     return;
   }
+
+  const allPaid = allowedCases.every((c) => c.access_tier === "paid");
+  if (allPaid && usingRemoteDb && ctx.isLoggedIn() && hasPaidAccess) {
+    try {
+      const raw = await ctx.request<BExercise>("b_start_exercise", {
+        target_case_ids: allowedCases.map((c) => c.id),
+        p_show_timer: showTimer,
+        p_enable_slot_filter: enableSlotFilter,
+        replace_existing: true,
+      });
+      currentExercise = hydrateServerExercise(raw);
+      currentIndex = 0;
+      currentQuestionIndex = 0;
+      draftChoiceId = null;
+      mobileTab = "case";
+      markerEnabled = false;
+      timerPaused = false;
+      timerEverPaused = false;
+      elapsedSeconds = 0;
+      renderExerciseView(ctx);
+      return;
+    } catch {
+      // 履歴テーブル未適用時はローカル演習へ安全にフォールバック
+    }
+  }
+
   currentExercise = {
     id: crypto.randomUUID(),
     show_timer: showTimer,
     enable_slot_filter: enableSlotFilter,
+    persisted: false,
     items: allowedCases.map((c) => ({
       id: crypto.randomUUID(),
       case_data: c,
       answers: {},
       revealed: false,
+      revealedQuestions: {},
     })),
   };
   currentIndex = 0;
@@ -404,6 +618,7 @@ function startExerciseWithCases(cases: BCase[], ctx: KamokuBContext): void {
   mobileTab = "case";
   markerEnabled = false;
   timerPaused = false;
+  timerEverPaused = false;
   elapsedSeconds = 0;
   renderExerciseView(ctx);
 }
@@ -416,8 +631,9 @@ function renderMatrixChoices(
   correctId: number | undefined,
 ): string {
   const cols = q.matrix_columns ?? [];
-  const eliminated = eliminatedChoicesMap.get(item) ?? new Set<number>();
-  const slotFilters = slotFiltersMap.get(item) ?? {};
+  const key = qStateKey(item, q);
+  const eliminated = eliminatedChoicesMap.get(key) ?? new Set<number>();
+  const slotFilters = slotFiltersMap.get(key) ?? {};
   const hasFilter = Object.values(slotFilters).some(Boolean);
   const colValues = matrixColumnValues(q);
 
@@ -520,7 +736,7 @@ function renderSingleChoices(
   selectedId: number | null,
   correctId: number | undefined,
 ): string {
-  const eliminated = eliminatedChoicesMap.get(item) ?? new Set<number>();
+  const eliminated = eliminatedChoicesMap.get(qStateKey(item, q)) ?? new Set<number>();
   return `<div class="b-single-choices">${q.choices
     .map((choice) => {
       const isEliminated = eliminated.has(choice.id);
@@ -548,7 +764,8 @@ function renderExplanationSection(
   item: BExerciseItem,
 ): string {
   const answer = item.answers[q.id];
-  if (!answer && !item.revealed) return "";
+  const isRevealed = Boolean(item.revealedQuestions[q.id] || item.revealed);
+  if ((!answer && !isRevealed) || !q.explanation) return "";
 
   const correctChoice = q.choices.find((ch) => ch.id === q.correct_choice_id);
   const resultClass = answer ? (answer.correct ? " correct" : " incorrect") : "";
@@ -610,7 +827,10 @@ function renderExplanationSection(
   return `<section class="explanation b-explanation${resultClass}">
     <div class="b-exp-header">
       <h2>${heading} · 正解：${esc(correctChoice?.label ?? "")}</h2>
-      ${answer ? `<span class="small muted">解答時間 ${formatElapsed(answer.elapsed_seconds)}</span>` : ""}
+      <div class="b-exp-header-meta small muted">
+        ${answer?.used_reveal_before_answer ? '<span class="b-reveal-badge">解説先見</span>' : ""}
+        ${answer && answer.elapsed_seconds != null ? `<span>解答時間 ${formatElapsed(answer.elapsed_seconds)}</span>` : ""}
+      </div>
     </div>
 
     <div class="b-exp-meta">
@@ -643,14 +863,19 @@ function renderExplanationSection(
   </section>`;
 }
 
-function renderExerciseView(ctx: KamokuBContext, preserveScroll = false): void {
-  const prevLeftScroll = preserveScroll
-    ? (document.querySelector<HTMLElement>(".b-pane-left")?.scrollTop ?? 0)
-    : 0;
-  const prevRightScroll = preserveScroll
-    ? (document.querySelector<HTMLElement>(".b-pane-right")?.scrollTop ?? 0)
-    : 0;
-  const prevWindowScrollY = preserveScroll ? window.scrollY : 0;
+function renderExerciseView(
+  ctx: KamokuBContext,
+  scrollMode: "reset" | "preserve-all" | "preserve-left" = "reset",
+): void {
+  const prevLeftScroll =
+    scrollMode !== "reset"
+      ? (document.querySelector<HTMLElement>(".b-pane-left")?.scrollTop ?? 0)
+      : 0;
+  const prevRightScroll =
+    scrollMode === "preserve-all"
+      ? (document.querySelector<HTMLElement>(".b-pane-right")?.scrollTop ?? 0)
+      : 0;
+  const prevWindowScrollY = scrollMode === "preserve-all" ? window.scrollY : 0;
 
   const ex = currentExercise;
   if (!ex) {
@@ -690,12 +915,14 @@ function renderExerciseView(ctx: KamokuBContext, preserveScroll = false): void {
   const c = item.case_data;
   const q = c.questions[currentQuestionIndex] ?? c.questions[0]!;
   const answer = item.answers[q.id];
+  const isRevealed = Boolean(item.revealedQuestions[q.id] || item.revealed);
   const locked = Boolean(answer);
   const selectedId = answer ? answer.selected_choice_id : draftChoiceId;
-  const correctId = answer || item.revealed ? q.correct_choice_id : undefined;
+  const correctId = answer || isRevealed ? q.correct_choice_id : undefined;
+  const stateKey = qStateKey(item, q);
   const eliminatedCandidates =
-    eliminatedCandidatesMap.get(item) ?? new Set<string>();
-  eliminatedCandidatesMap.set(item, eliminatedCandidates);
+    eliminatedCandidatesMap.get(stateKey) ?? new Set<string>();
+  eliminatedCandidatesMap.set(stateKey, eliminatedCandidates);
 
   const jumpChips = c.scenario_blocks
     .filter((b): b is Extract<BScenarioBlock, { type: "table" }> => b.type === "table")
@@ -742,14 +969,31 @@ function renderExerciseView(ctx: KamokuBContext, preserveScroll = false): void {
       ? renderMatrixChoices(q, item, locked, selectedId, correctId)
       : renderSingleChoices(q, item, locked, selectedId, correctId);
 
+  const answeredCount = c.questions.filter((sq) => Boolean(item.answers[sq.id])).length;
+  const nextUnansweredIndex = c.questions.findIndex(
+    (sq, idx) => idx !== currentQuestionIndex && !item.answers[sq.id],
+  );
   const questionTabsHtml =
     c.questions.length > 1
-      ? `<div class="b-subq-tabs" role="tablist">${c.questions
-          .map(
-            (subq, idx) =>
-              `<button type="button" role="tab" class="b-subq-tab${idx === currentQuestionIndex ? " active" : ""}" data-b-subq="${idx}" aria-selected="${idx === currentQuestionIndex}">設問 ${subq.position}${item.answers[subq.id] ? (item.answers[subq.id]!.correct ? " ✓" : " ×") : ""}</button>`,
-          )
-          .join("")}</div>`
+      ? `<div class="b-subq-bar" role="navigation" aria-label="設問切替">
+          <div class="b-subq-tabs" role="tablist">${c.questions
+            .map((subq, idx) => {
+              const subAns = item.answers[subq.id];
+              const statusClass = subAns
+                ? subAns.correct
+                  ? " is-correct"
+                  : " is-wrong"
+                : " is-pending";
+              const statusText = subAns
+                ? subAns.correct
+                  ? "✓ 正解"
+                  : "× 不正解"
+                : "未回答";
+              return `<button type="button" role="tab" class="b-subq-tab${idx === currentQuestionIndex ? " active" : ""}${statusClass}" data-b-subq="${idx}" aria-selected="${idx === currentQuestionIndex}"><span>設問 ${subq.position}</span><span class="b-subq-status">${statusText}</span></button>`;
+            })
+            .join("")}</div>
+          <span class="b-subq-progress small muted">全${c.questions.length}問中 ${answeredCount}問解答済</span>
+        </div>`
       : "";
 
   const pauseIcon = `<svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true"><rect x="3.5" y="2.5" width="3.2" height="11" rx="0.8"/><rect x="9.3" y="2.5" width="3.2" height="11" rx="0.8"/></svg>`;
@@ -768,7 +1012,7 @@ function renderExerciseView(ctx: KamokuBContext, preserveScroll = false): void {
     <div class="b-workspace${wideCaseMode ? " wide-case" : ""}" data-mobile-tab="${mobileTab}">
       <div class="b-topbar card">
         <div class="b-topbar-left">
-          <button type="button" class="secondary b-tiny-btn" data-b-back-setup>← 出題条件</button>
+          <button type="button" class="secondary b-tiny-btn" data-b-back-setup>${ex.persisted ? "中断して保存" : "← 出題条件"}</button>
           <span class="b-progress-badge">ケース ${currentIndex + 1} / ${ex.items.length}</span>
           <span class="b-case-source">${esc(c.source || c.title)}</span>
         </div>
@@ -806,7 +1050,7 @@ function renderExerciseView(ctx: KamokuBContext, preserveScroll = false): void {
           </div>
           ${questionTabsHtml}
           <div class="b-prompt-box">
-            <h2 class="b-prompt-heading">設問</h2>
+            <h2 class="b-prompt-heading">${c.questions.length > 1 ? `設問 ${q.position} ／ 全${c.questions.length}問` : "設問"}</h2>
             <p class="b-prompt-text">${formatRichText(q.prompt)}</p>
           </div>
           ${candidatesHtml}
@@ -822,8 +1066,10 @@ function renderExerciseView(ctx: KamokuBContext, preserveScroll = false): void {
             ${
               !locked
                 ? `<button type="button" data-b-confirm-answer ${selectedId == null ? "disabled" : ""}>回答を確定する${selectedId != null ? `（${esc(q.choices.find((ch) => ch.id === selectedId)?.label ?? "")}）` : ""}</button>
-                   ${!item.revealed ? '<button type="button" class="secondary" data-b-reveal>先に正答・解説を見る</button>' : ""}`
-                : `<button type="button" data-b-next-case>${isLastCase ? "演習を終了する" : "次のケースへ進む →"}</button>`
+                   ${!isRevealed ? '<button type="button" class="secondary" data-b-reveal>先に正答・解説を見る</button>' : ""}`
+                : nextUnansweredIndex >= 0
+                  ? `<button type="button" data-b-next-subq="${nextUnansweredIndex}">次の設問へ進む（設問 ${c.questions[nextUnansweredIndex]!.position}）→</button>`
+                  : `<button type="button" data-b-next-case>${isLastCase ? "演習を終了する" : "次のケースへ進む →"}</button>`
             }
           </div>
 
@@ -844,7 +1090,7 @@ function renderExerciseView(ctx: KamokuBContext, preserveScroll = false): void {
   bindExerciseEvents(item, q, ctx);
   startTimer(item);
 
-  if (preserveScroll) {
+  if (scrollMode !== "reset") {
     const leftPane = document.querySelector<HTMLElement>(".b-pane-left");
     const rightPane = document.querySelector<HTMLElement>(".b-pane-right");
     if (leftPane) {
@@ -854,10 +1100,12 @@ function renderExerciseView(ctx: KamokuBContext, preserveScroll = false): void {
     }
     if (rightPane) {
       rightPane.style.scrollBehavior = "auto";
-      rightPane.scrollTop = prevRightScroll;
+      rightPane.scrollTop = scrollMode === "preserve-all" ? prevRightScroll : 0;
       rightPane.style.scrollBehavior = "";
     }
-    window.scrollTo({ top: prevWindowScrollY, behavior: "instant" });
+    if (scrollMode === "preserve-all") {
+      window.scrollTo({ top: prevWindowScrollY, behavior: "instant" });
+    }
   }
 }
 
@@ -975,9 +1223,31 @@ function bindExerciseEvents(
 
   document.querySelector("[data-b-back-setup]")?.addEventListener("click", () => {
     stopTimer();
+    const wasPersisted = Boolean(currentExercise?.persisted);
+    const hasUnanswered = Boolean(
+      currentExercise?.items.some((it) =>
+        it.case_data.questions.some((sq) => !it.answers[sq.id]),
+      ),
+    );
+    const saveElapsed = currentExercise?.show_timer ? elapsedSeconds : 0;
+    const itemIdToSave = item.id;
     currentExercise = null;
     wideCaseMode = false;
-    renderSetupView(ctx);
+    void (async () => {
+      if (wasPersisted && hasUnanswered) {
+        try {
+          await ctx.request("b_suspend_exercise", {
+            p_item_id: itemIdToSave,
+            p_elapsed_seconds: saveElapsed,
+          });
+          noticeText = "中断して保存しました。出題条件画面から再開できます。";
+        } catch {
+          // 保存失敗時はそのまま戻る
+        }
+      }
+      await loadBCatalog(ctx);
+      renderSetupView(ctx);
+    })();
   });
 
   document
@@ -995,6 +1265,7 @@ function bindExerciseEvents(
     .querySelector("[data-b-toggle-timer]")
     ?.addEventListener("click", (e) => {
       timerPaused = !timerPaused;
+      if (timerPaused) timerEverPaused = true;
       const btn = e.currentTarget as HTMLButtonElement;
       const pauseSvg = `<svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true"><rect x="3.5" y="2.5" width="3.2" height="11" rx="0.8"/><rect x="9.3" y="2.5" width="3.2" height="11" rx="0.8"/></svg>`;
       const playSvg = `<svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M4.2 2.8a.7.7 0 0 1 1.06-.6l8.1 5.2a.7.7 0 0 1 0 1.2l-8.1 5.2A.7.7 0 0 1 4.2 13.2V2.8z"/></svg>`;
@@ -1031,13 +1302,29 @@ function bindExerciseEvents(
     .querySelector("[data-b-close-ref-modal]")
     ?.addEventListener("click", () => refDialog?.close());
 
+  const stateKey = qStateKey(item, q);
+
   document.querySelectorAll<HTMLButtonElement>("[data-b-subq]").forEach((btn) => {
     btn.onclick = () => {
       currentQuestionIndex = Number(btn.dataset.bSubq);
       draftChoiceId = null;
-      renderExerciseView(ctx);
+      renderExerciseView(ctx, "preserve-left");
     };
   });
+
+  document
+    .querySelector<HTMLButtonElement>("[data-b-next-subq]")
+    ?.addEventListener("click", (e) => {
+      const nextIdx = Number(
+        (e.currentTarget as HTMLButtonElement).dataset.bNextSubq,
+      );
+      currentQuestionIndex = nextIdx;
+      draftChoiceId = null;
+      elapsedSeconds = 0;
+      timerPaused = false;
+      timerEverPaused = false;
+      renderExerciseView(ctx, "preserve-left");
+    });
 
   // 候補文（一）〜（六）の除外トグル
   document
@@ -1045,11 +1332,11 @@ function bindExerciseEvents(
     .forEach((btn) => {
       btn.onclick = () => {
         const key = btn.dataset.bElimCand!;
-        const set = eliminatedCandidatesMap.get(item) ?? new Set<string>();
+        const set = eliminatedCandidatesMap.get(stateKey) ?? new Set<string>();
         if (set.has(key)) set.delete(key);
         else set.add(key);
-        eliminatedCandidatesMap.set(item, set);
-        renderExerciseView(ctx, true);
+        eliminatedCandidatesMap.set(stateKey, set);
+        renderExerciseView(ctx, "preserve-all");
       };
     });
 
@@ -1059,19 +1346,19 @@ function bindExerciseEvents(
     .forEach((sel) => {
       sel.onchange = () => {
         const colIdx = Number(sel.dataset.bSlotSelect);
-        const filters = { ...(slotFiltersMap.get(item) ?? {}) };
+        const filters = { ...(slotFiltersMap.get(stateKey) ?? {}) };
         if (sel.value) filters[colIdx] = sel.value;
         else delete filters[colIdx];
-        slotFiltersMap.set(item, filters);
-        renderExerciseView(ctx, true);
+        slotFiltersMap.set(stateKey, filters);
+        renderExerciseView(ctx, "preserve-all");
       };
     });
 
   document
     .querySelector("[data-b-reset-filter]")
     ?.addEventListener("click", () => {
-      slotFiltersMap.set(item, {});
-      renderExerciseView(ctx, true);
+      slotFiltersMap.set(stateKey, {});
+      renderExerciseView(ctx, "preserve-all");
     });
 
   // マトリックス行・単一選択肢の選択
@@ -1082,7 +1369,7 @@ function bindExerciseEvents(
       .forEach((btn) => {
         btn.onclick = () => {
           draftChoiceId = Number(btn.dataset.bPick);
-          renderExerciseView(ctx, true);
+          renderExerciseView(ctx, "preserve-all");
         };
       });
 
@@ -1094,10 +1381,10 @@ function bindExerciseEvents(
           if (target.closest("[data-b-elim-choice]") || target.closest("[data-b-pick]"))
             return;
           const id = Number(row.dataset.bChoiceRow);
-          const elim = eliminatedChoicesMap.get(item);
+          const elim = eliminatedChoicesMap.get(stateKey);
           if (elim?.has(id)) return;
           draftChoiceId = id;
-          renderExerciseView(ctx, true);
+          renderExerciseView(ctx, "preserve-all");
         };
       });
 
@@ -1107,14 +1394,14 @@ function bindExerciseEvents(
         btn.onclick = (e) => {
           e.stopPropagation();
           const id = Number(btn.dataset.bElimChoice);
-          const set = eliminatedChoicesMap.get(item) ?? new Set<number>();
+          const set = eliminatedChoicesMap.get(stateKey) ?? new Set<number>();
           if (set.has(id)) set.delete(id);
           else {
             set.add(id);
             if (draftChoiceId === id) draftChoiceId = null;
           }
-          eliminatedChoicesMap.set(item, set);
-          renderExerciseView(ctx, true);
+          eliminatedChoicesMap.set(stateKey, set);
+          renderExerciseView(ctx, "preserve-all");
         };
       });
   }
@@ -1123,28 +1410,84 @@ function bindExerciseEvents(
   document
     .querySelector("[data-b-confirm-answer]")
     ?.addEventListener("click", () => {
-      if (draftChoiceId == null) return;
-      stopTimer();
-      item.answers[q.id] = {
-        question_id: q.id,
-        selected_choice_id: draftChoiceId,
-        correct: draftChoiceId === q.correct_choice_id,
-        elapsed_seconds: elapsedSeconds,
-      };
-      draftChoiceId = null;
-      renderExerciseView(ctx, true);
-      document
-        .querySelector(".b-explanation")
-        ?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      if (draftChoiceId == null || revealing) return;
+      const picked = draftChoiceId;
+      const usedReveal = Boolean(item.revealedQuestions[q.id] || item.revealed);
+      const recordedElapsed =
+        currentExercise?.show_timer && !timerEverPaused ? elapsedSeconds : null;
+      revealing = true;
+      void (async () => {
+        try {
+          stopTimer();
+          if (currentExercise?.persisted) {
+            const saved = await ctx.request<BSubmitAnswerResponse>(
+              "b_submit_answer",
+              {
+                p_item_id: item.id,
+                p_question_id: q.id,
+                p_selected_choice_id: picked,
+                p_elapsed_seconds: recordedElapsed,
+                p_used_reveal: usedReveal,
+              },
+            );
+            q.correct_choice_id = saved.correct_choice_id;
+            q.explanation = saved.explanation;
+            item.answers[q.id] = {
+              question_id: saved.question_id,
+              selected_choice_id: saved.selected_choice_id,
+              correct: saved.correct,
+              elapsed_seconds: saved.elapsed_seconds,
+              used_reveal_before_answer: saved.used_reveal_before_answer,
+            };
+          } else {
+            await ensureCaseRevealed(item.case_data, ctx);
+            item.answers[q.id] = {
+              question_id: q.id,
+              selected_choice_id: picked,
+              correct: picked === q.correct_choice_id,
+              elapsed_seconds: recordedElapsed,
+              used_reveal_before_answer: usedReveal,
+            };
+          }
+          draftChoiceId = null;
+          renderExerciseView(ctx, "preserve-all");
+          document
+            .querySelector(".b-explanation")
+            ?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        } catch (err) {
+          noticeText =
+            err instanceof Error
+              ? err.message
+              : "回答の保存に失敗しました。もう一度お試しください。";
+          renderExerciseView(ctx, "preserve-all");
+        } finally {
+          revealing = false;
+        }
+      })();
     });
 
   // 先に正答・解説を見る
   document.querySelector("[data-b-reveal]")?.addEventListener("click", () => {
-    item.revealed = true;
-    renderExerciseView(ctx, true);
-    document
-      .querySelector(".b-explanation")
-      ?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    if (revealing) return;
+    revealing = true;
+    void (async () => {
+      try {
+        await ensureCaseRevealed(item.case_data, ctx);
+        item.revealedQuestions[q.id] = true;
+        renderExerciseView(ctx, "preserve-all");
+        document
+          .querySelector(".b-explanation")
+          ?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      } catch (err) {
+        noticeText =
+          err instanceof Error
+            ? err.message
+            : "解説の取得に失敗しました。もう一度お試しください。";
+        renderExerciseView(ctx, "preserve-all");
+      } finally {
+        revealing = false;
+      }
+    })();
   });
 
   // 次のケースへ
@@ -1158,15 +1501,104 @@ function bindExerciseEvents(
       mobileTab = "case";
       markerEnabled = false;
       timerPaused = false;
+      timerEverPaused = false;
       elapsedSeconds = 0;
       renderExerciseView(ctx);
     });
 }
 
-export function renderKamokuB(ctx: KamokuBContext): void {
+export async function renderKamokuB(ctx: KamokuBContext): Promise<void> {
   if (currentExercise) {
     renderExerciseView(ctx);
-  } else {
-    renderSetupView(ctx);
+    return;
   }
+  await loadBCatalog(ctx);
+  renderSetupView(ctx);
+}
+
+export async function startKamokuBSingleCase(
+  caseId: string,
+  ctx: KamokuBContext,
+): Promise<void> {
+  await loadBCatalog(ctx);
+  const target = loadedCases.find((c) => c.id === caseId);
+  if (!target) {
+    noticeText = "指定された問題が見つかりません。";
+    renderSetupView(ctx);
+    return;
+  }
+  await startExerciseWithCases([target], ctx);
+}
+
+const bHistoryDateFmt = new Intl.DateTimeFormat("ja-JP", {
+  timeZone: "Asia/Tokyo",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+
+export async function buildKamokuBHistoryMarkup(
+  ctx: KamokuBContext,
+): Promise<string> {
+  if (!ctx.isConfigured() || !ctx.isLoggedIn()) {
+    return `<section class="card"><p class="muted">科目Bの学習履歴（有料問題のみ）はログイン時に保存・確認できます。</p></section>`;
+  }
+  let data: BHistoryResponse;
+  try {
+    data = await ctx.request<BHistoryResponse>("b_history", { page_number: 0 });
+  } catch {
+    return `<section class="card"><p class="muted">科目Bの学習履歴はまだ利用できません（データベース設定を確認してください）。</p></section>`;
+  }
+
+  const summaryHtml = data.summary.length
+    ? `<section class="card">
+        <h2>分野別の達成状況（有料問題）</h2>
+        <div class="b-history-summary-grid">
+          ${data.summary
+            .map((s) => {
+              const rate = s.answered
+                ? Math.round((s.correct / s.answered) * 100)
+                : 0;
+              return `<div class="b-history-summary-card">
+                <div class="b-history-summary-title">${esc(s.code)}. ${esc(s.name)}</div>
+                <div class="b-history-summary-stats">
+                  <strong>${rate}%</strong>
+                  <span class="small muted">${s.correct} / ${s.answered}問正解${s.avg_elapsed_seconds != null ? ` ／ 平均 ${formatElapsed(s.avg_elapsed_seconds)}` : ""}</span>
+                </div>
+              </div>`;
+            })
+            .join("")}
+        </div>
+      </section>`
+    : "";
+
+  const rowsHtml = data.answers.length
+    ? `<ul class="b-history-list">
+        ${data.answers
+          .map(
+            (a) => `<li class="b-history-row">
+              <div class="b-history-row-main">
+                <span class="b-row-badge ${a.correct ? "correct" : "incorrect"}">${a.correct ? "正解" : "不正解"}</span>
+                <strong>${esc(a.case_title)}${a.total_questions > 1 ? `（設問${a.question_position}）` : ""}</strong>
+                ${a.used_reveal_before_answer ? '<span class="b-reveal-badge">解説先見</span>' : ""}
+              </div>
+              <div class="b-history-row-meta small muted">
+                <span>${a.elapsed_seconds != null ? `所要 ${formatElapsed(a.elapsed_seconds)}` : "時間記録なし"}</span>
+                <time datetime="${esc(a.answered_at)}">${esc(bHistoryDateFmt.format(new Date(a.answered_at)))}</time>
+                <button type="button" class="secondary b-tiny-btn" data-b-history-retry="${esc(a.case_id)}">もう一度解く</button>
+              </div>
+            </li>`,
+          )
+          .join("")}
+      </ul>`
+    : `<p class="muted">科目B（有料問題）の回答履歴はまだありません。</p>`;
+
+  return `${summaryHtml}
+    <section class="card">
+      <h2>科目Bの回答履歴（有料問題のみ）</h2>
+      ${rowsHtml}
+    </section>`;
 }

@@ -107,8 +107,26 @@ export interface BQuestion {
   candidates?: BCandidateItem[];
   matrix_columns?: string[];
   choices: BChoice[];
+  correct_choice_id?: number;
+  explanation?: BExplanation;
+}
+
+export interface BCatalogResponse {
+  categories: BCategory[];
+  cases: BCase[];
+  paid_total_count: number;
+  has_paid_access: boolean;
+}
+
+export interface BRevealQuestion {
+  id: string;
   correct_choice_id: number;
   explanation: BExplanation;
+}
+
+export interface BRevealResponse {
+  case_id: string;
+  questions: BRevealQuestion[];
 }
 
 export interface BCase {
@@ -133,7 +151,8 @@ export interface BExerciseAnswer {
   question_id: string;
   selected_choice_id: number;
   correct: boolean;
-  elapsed_seconds: number;
+  elapsed_seconds: number | null;
+  used_reveal_before_answer?: boolean;
 }
 
 export interface BExerciseItem {
@@ -141,6 +160,8 @@ export interface BExerciseItem {
   case_data: BCase;
   answers: Record<string, BExerciseAnswer>;
   revealed: boolean;
+  revealedQuestions: Record<string, boolean>;
+  elapsed_seconds?: number;
 }
 
 export interface BExercise {
@@ -148,6 +169,61 @@ export interface BExercise {
   items: BExerciseItem[];
   show_timer: boolean;
   enable_slot_filter: boolean;
+  persisted?: boolean;
+}
+
+export interface BCaseLatestStatus {
+  answered_questions: number;
+  total_questions: number;
+  all_correct: boolean;
+  attempt_count: number;
+  last_elapsed_seconds: number | null;
+  last_answered_at: string;
+}
+
+export interface BLatestStatusResponse {
+  has_active_exercise: boolean;
+  cases: Record<string, BCaseLatestStatus>;
+}
+
+export interface BSubmitAnswerResponse {
+  question_id: string;
+  selected_choice_id: number;
+  correct_choice_id: number;
+  correct: boolean;
+  elapsed_seconds: number | null;
+  used_reveal_before_answer: boolean;
+  explanation: BExplanation;
+}
+
+export interface BHistoryAnswer {
+  id: string;
+  case_id: string;
+  case_title: string;
+  question_id: string;
+  question_position: number;
+  total_questions: number;
+  primary_category_id: string;
+  selected_choice_id: number;
+  correct_choice_id: number;
+  correct: boolean;
+  elapsed_seconds: number | null;
+  used_reveal_before_answer: boolean;
+  answered_at: string;
+}
+
+export interface BHistorySummary {
+  category_id: string;
+  code: string;
+  name: string;
+  answered: number;
+  correct: number;
+  avg_elapsed_seconds: number | null;
+}
+
+export interface BHistoryResponse {
+  answers: BHistoryAnswer[];
+  summary: BHistorySummary[];
 }
 
 /**
