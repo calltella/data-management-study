@@ -1022,7 +1022,6 @@ function renderExerciseView(
           <span class="b-case-source">${esc(c.source || c.title)}</span>
         </div>
         <div class="b-topbar-right">
-          <button type="button" class="${wideCaseMode ? "" : "secondary "}b-tiny-btn b-wide-toggle" data-b-toggle-wide aria-pressed="${wideCaseMode}">${wideCaseMode ? "回答欄を表示" : "問題文を広く表示"}</button>
           ${timerHtml}
         </div>
       </div>
@@ -1039,6 +1038,7 @@ function renderExerciseView(
               ${jumpChips}
             </div>
             <div class="b-pane-tools">
+              <button type="button" class="${wideCaseMode ? "" : "secondary "}b-tiny-btn b-wide-toggle" data-b-toggle-wide aria-pressed="${wideCaseMode}">${wideCaseMode ? "回答欄を表示" : "問題文を広く表示"}</button>
               <button type="button" class="underline-toggle b-marker-toggle" data-b-marker-toggle aria-pressed="${markerEnabled}" title="問題文や表のテキストを選んでマーカーを引く">✎</button>
               <button type="button" class="secondary b-tiny-btn b-clear-marks-btn" data-b-clear-marks hidden>消去</button>
               ${whiteboardToggle}
