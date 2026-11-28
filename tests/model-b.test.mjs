@@ -23,9 +23,9 @@ test("科目Bカテゴリは4大項目・16小項目で構成されている", (
   }
 });
 
-test("公式サンプル2問＋オリジナル体験1問＋有料5問の整合性（区分・形式・正答・資料アンカー）", () => {
-  assert.equal(bSampleCases.length, 8);
-  const [q1Case, q2Case, q3Case, q4Case, q5Case, q6Case, q7Case, q8Case] = bSampleCases;
+test("公式サンプル2問＋オリジナル体験1問＋有料6問の整合性（区分・形式・正答・資料アンカー）", () => {
+  assert.equal(bSampleCases.length, 9);
+  const [q1Case, q2Case, q3Case, q4Case, q5Case, q6Case, q7Case, q8Case, q9Case] = bSampleCases;
 
   assert.equal(q1Case.origin, "ipa_sample");
   assert.equal(q1Case.access_tier, "free");
@@ -90,6 +90,15 @@ test("公式サンプル2問＋オリジナル体験1問＋有料5問の整合�
   assert.equal(q8Case.difficulty_level, 3);
   assert.equal(q8Case.questions[0].choices.length, 9);
   assert.equal(q8Case.questions[0].correct_choice_id, 5); // オ ((二), (五))
+
+  assert.equal(q9Case.origin, "ai_original");
+  assert.equal(q9Case.access_tier, "paid");
+  assert.equal(q9Case.difficulty_level, 3);
+  assert.equal(q9Case.questions[0].question_type, "single_choice");
+  assert.equal(q9Case.questions[0].candidates?.length, 4);
+  assert.equal(q9Case.questions[0].choices.length, 6);
+  assert.equal(q9Case.questions[0].correct_choice_id, 6); // カ (c、d)
+  assert.ok(q9Case.scenario_blocks.some((b) => b.type === "dialogue"));
 
   // 解説ステップの資料参照アンカーが実在するブロックIDを指していること
   for (const c of bSampleCases) {
@@ -180,7 +189,7 @@ test("科目B DBスキーマとRLS（無料のみ閲覧・有料遮断・管理�
   const anonCatalog = (await db.query("select public.dm_b_catalog() as data")).rows[0].data;
   assert.equal(anonCatalog.categories.length, 20);
   assert.equal(anonCatalog.cases.length, 3);
-  assert.equal(anonCatalog.paid_total_count, 5);
+  assert.equal(anonCatalog.paid_total_count, 6);
   assert.equal(anonCatalog.has_paid_access, false);
   assert.equal(anonCatalog.cases.every((c) => c.access_tier === "free"), true);
   assert.equal("correct_choice_id" in anonCatalog.cases[0].questions[0], false);
@@ -202,20 +211,20 @@ test("科目B DBスキーマとRLS（無料のみ閲覧・有料遮断・管理�
     /閲覧権限がないか、非公開/,
   );
 
-  // 3. 管理者ユーザーは全8問取得・有料正答開示が可能
+  // 3. 管理者ユーザーは全9問取得・有料正答開示が可能
   await asRole("authenticated", adminUser);
   const adminCatalog = (await db.query("select public.dm_b_catalog() as data")).rows[0].data;
-  assert.equal(adminCatalog.cases.length, 8);
+  assert.equal(adminCatalog.cases.length, 9);
   assert.equal(adminCatalog.has_paid_access, true);
   const adminRevealPaid = (await db.query("select public.dm_b_reveal_case('DMB-0007') as data")).rows[0].data;
   assert.equal(adminRevealPaid.questions.length, 2);
   assert.equal(adminRevealPaid.questions[0].correct_choice_id, 2);
   assert.equal(adminRevealPaid.questions[1].correct_choice_id, 2);
 
-  // 4. 有料利用権（entitlements）を持つ一般ユーザーも全8問取得・有料正答開示が可能
+  // 4. 有料利用権（entitlements）を持つ一般ユーザーも全9問取得・有料正答開示が可能
   await asRole("authenticated", paidUser);
   const paidCatalog = (await db.query("select public.dm_b_catalog() as data")).rows[0].data;
-  assert.equal(paidCatalog.cases.length, 8);
+  assert.equal(paidCatalog.cases.length, 9);
   assert.equal(paidCatalog.has_paid_access, true);
   const paidRevealPaid = (await db.query("select public.dm_b_reveal_case('DMB-0005') as data")).rows[0].data;
   assert.equal(paidRevealPaid.questions[0].correct_choice_id, 3);

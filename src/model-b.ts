@@ -131,6 +131,7 @@ export interface BRevealResponse {
 
 export interface BCase {
   id: string;
+  public_id?: string;
   title: string;
   primary_category_id: string;
   category_ids: string[];

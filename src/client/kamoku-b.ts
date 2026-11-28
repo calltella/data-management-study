@@ -933,12 +933,17 @@ function renderExerciseView(
     .join("");
 
   const scenarioHtml = c.scenario_blocks.map(renderScenarioBlock).join("");
+  const casePublicId =
+    c.public_id ?? loadedCases.find((lc) => lc.id === c.id)?.public_id;
   const savedMarkedHtml = markedScenarioHtmlMap.get(item);
   const scenarioBodyContent =
     savedMarkedHtml ??
     `<div class="b-case-title-line">
-              <h1>${esc(c.title)}</h1>
-              <span class="b-badge ${c.access_tier === "free" ? "b-badge-free" : "b-badge-paid"}">${c.access_tier === "free" ? "無料" : "有料"}</span>
+              <div class="b-case-title-main">
+                <h1>${esc(c.title)}</h1>
+                <span class="b-badge ${c.access_tier === "free" ? "b-badge-free" : "b-badge-paid"}">${c.access_tier === "free" ? "無料" : "有料"}</span>
+              </div>
+              ${casePublicId ? `<p class="question-public-id b-case-public-id"><code>${esc(casePublicId)}</code></p>` : ""}
             </div>
             ${scenarioHtml}`;
 

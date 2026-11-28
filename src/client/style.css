@@ -2181,12 +2181,22 @@ textarea {
 }
 .b-case-title-line {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 6px 12px;
   margin-bottom: 14px;
   padding-bottom: 10px;
   border-bottom: 1px solid #e5e7eb;
+}
+.b-case-title-main {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.b-case-public-id {
+  margin: 2px 0 0 auto;
 }
 .b-case-title-line h1 {
   font-size: 16px;
