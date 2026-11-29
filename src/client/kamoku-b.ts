@@ -15,7 +15,7 @@ import {
   type BSubmitAnswerResponse,
 } from "../model-b.ts";
 import { bCategories, bPlannedPaidSummary, bSampleCases } from "../kamoku-b-samples.ts";
-import { renderExplanationMarkdown } from "./markdown.ts";
+import { renderExplanationMarkdown, renderQuestionBodyMarkdown } from "./markdown.ts";
 import { bindWhiteboard, whiteboardToggle } from "./whiteboard.ts";
 
 export interface KamokuBContext {
@@ -137,9 +137,8 @@ function startTimer(item: BExerciseItem): void {
 }
 
 function formatRichText(text: string): string {
-  const escaped = esc(text);
-  const withBold = escaped.replace(/\*\*([^*]+)\*\*/gu, "<strong>$1</strong>");
-  const withSlots = withBold.replace(
+  const withInline = renderQuestionBodyMarkdown(text);
+  const withSlots = withInline.replace(
     /【\s*([a-zA-Z0-9ａ-ｚＡ-Ｚ０-９]+)\s*】/gu,
     (_m, slot: string) => `<span class="b-slot-pill">【 ${slot} 】</span>`,
   );

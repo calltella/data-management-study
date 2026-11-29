@@ -20,7 +20,7 @@ import { bindQuestionUnderlines, underlineToggle, underlineApply } from "./quest
 import { bindWhiteboard, whiteboardToggle } from "./whiteboard.ts";
 import { supplementalChoiceExplanations } from "./choice-explanations.ts";
 import { likelihoodLabels, questionLikelihood } from "./question-likelihood.ts";
-import { renderExplanationMarkdown } from "./markdown.ts";
+import { renderExplanationMarkdown, renderQuestionBodyMarkdown } from "./markdown.ts";
 import {
   buildKamokuBHistoryMarkup,
   cleanupKamokuB,
@@ -513,9 +513,9 @@ function officialQuestionPage(_q: Question): string | undefined {
 function questionBodyMarkup(q: Question, className: string, imageOnly: boolean) {
   if (q.id === "DMQ-0079") {
     const [body, dependencies] = q.body.split(/\n\s*(?=〔関数従属性〕)/u, 2);
-    return `<p class="${className}">${esc(body.trimEnd())}</p>${dependencies ? `<p class="question-transcript">${esc(dependencies)}</p>` : ""}`;
+    return `<p class="${className}">${renderQuestionBodyMarkdown(body.trimEnd())}</p>${dependencies ? `<p class="question-transcript">${renderQuestionBodyMarkdown(dependencies)}</p>` : ""}`;
   }
-  return `<p class="${className}${imageOnly ? " question-transcript" : ""}">${esc(q.body)}</p>`;
+  return `<p class="${className}${imageOnly ? " question-transcript" : ""}">${renderQuestionBodyMarkdown(q.body)}</p>`;
 }
 
 function showQuestion() {

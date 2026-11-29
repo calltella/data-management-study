@@ -119,3 +119,22 @@ export function renderExplanationMarkdown(text: string): string {
   if (!trimmed) return "";
   return explanationMarkdown.render(breakSentences(trimmed));
 }
+
+const escapeHtml = (value: string) =>
+  value.replace(
+    /[&<>"']/g,
+    (c) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
+        c
+      ]!,
+  );
+
+/**
+ * 問題文用の軽量Markdownレンダラ。
+ * 生HTMLはすべてエスケープし、太字（**...**）と下線（__...__）のみ許可する。
+ */
+export function renderQuestionBodyMarkdown(text: string): string {
+  return escapeHtml(text)
+    .replace(/\*\*([^\r\n*]+?)\*\*/gu, "<strong>$1</strong>")
+    .replace(/__([^\r\n_]+?)__/gu, "<u>$1</u>");
+}

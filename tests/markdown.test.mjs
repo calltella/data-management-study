@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { breakSentences, renderExplanationMarkdown } from "../src/client/markdown.ts";
+import { breakSentences, renderExplanationMarkdown, renderQuestionBodyMarkdown } from "../src/client/markdown.ts";
 
 test("解説Markdownで太字・リスト・表・見出しを変換できる", () => {
   const md = [
@@ -74,4 +74,15 @@ test("breakSentencesは表行と見出し行を分割せず太字文末を維持
     renderExplanationMarkdown("次元削減のアプローチです。**主成分分析**（PCA）は、"),
     /次元削減のアプローチです。<br>\n<strong>主成分分析<\/strong>（PCA）は、/,
   );
+});
+
+test("問題文Markdownは太字と下線のみ許可し、生HTMLや他の記法は無効化される", () => {
+  const html = renderQuestionBodyMarkdown(
+    "データ品質の劣化につながる__望ましくない対応__と**重要な点**を確認する。user_id と <script>x</script> と ### 見出し と *斜体*",
+  );
+  assert.match(html, /<u>望ましくない対応<\/u>/);
+  assert.match(html, /<strong>重要な点<\/strong>/);
+  assert.match(html, /user_id/);
+  assert.match(html, /&lt;script&gt;x&lt;\/script&gt;/);
+  assert.doesNotMatch(html, /<script>|<h3>|<em>/);
 });
