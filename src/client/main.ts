@@ -494,7 +494,7 @@ function choiceExplanationRows(
       return `<li class="choice-explanation${id === correct ? " correct" : ""}">
         <span class="choice-explanation-label">${labels[pos]}</span>
         <div>
-        <div class="choice-explanation-header"><p class="choice-explanation-quote">${esc(imageOnly ? choice.body.replaceAll("\u0332", "") : choice.body)}</p>
+        <div class="choice-explanation-header"><p class="choice-explanation-quote">${renderQuestionBodyMarkdown(imageOnly ? choice.body.replaceAll("\u0332", "") : choice.body)}</p>
         ${id === correct ? '<strong class="choice-explanation-result">正解</strong>' : ""}</div>
         <div class="choice-explanation-detail">${formatExplanation(detail)}</div>
         ${diagramUrl ? `<figure class="choice-explanation-figure">
@@ -602,7 +602,7 @@ function showQuestion() {
         return `<div class="choice ${correct === id ? "correct" : ""} ${answer?.selected === id ? "selected" : ""}">
           ${result ? `<span class="choice-result">${result}</span>` : ""}
           <button type="button" class="choice-label" data-choice="${id}" ${imageOnly ? `aria-label="${labels[pos]}、${esc(c.body.replaceAll("\u0332", ""))}"` : `aria-labelledby="choice-label-${id} choice-text-${id}"`} id="choice-label-${id}" ${locked || excluded ? "disabled" : ""}>${labels[pos]}</button>
-          ${imageOnly ? "" : `<button type="button" class="choice-text" data-eliminate="${id}" id="choice-text-${id}" aria-pressed="${excluded}" ${locked ? "disabled" : ""}>${esc(c.body)}</button>`}
+          ${imageOnly ? "" : `<button type="button" class="choice-text" data-eliminate="${id}" id="choice-text-${id}" aria-pressed="${excluded}" ${locked ? "disabled" : ""}>${renderQuestionBodyMarkdown(c.body)}</button>`}
         </div>`;
       })
       .join(
@@ -1493,7 +1493,7 @@ function showQuestionPreview(editor: HTMLElement, q: AdminQuestion, edit: () => 
     ${imageOnly ? `<figure class="question-figure"><img class="question-image" src="${esc(officialPage)}" alt="${q.id === "DMQ-0079" ? "公式冊子の関数従属性と選択肢" : "公式冊子の問題と選択肢"}"></figure>` : q.asset_key ? `<figure class="question-figure"><img id="admin-saved-image" class="question-image" alt="${afterSave ? "保存した問題の図表" : "問題の図表"}"></figure>` : ""}
     <div class="choices ${choiceLayout(q, imageOnly)}">${choices.map((c, i) => `<div class="choice ${c.id === q.correct ? "correct" : ""}">
       <span class="choice-label"${imageOnly ? ` aria-label="${labels[i]}、${esc(c.body.replaceAll("\u0332", ""))}"` : ""}>${labels[i]}</span>
-      ${imageOnly ? "" : `<span class="choice-text">${esc(c.body)}</span>`}
+      ${imageOnly ? "" : `<span class="choice-text">${renderQuestionBodyMarkdown(c.body)}</span>`}
     </div>`).join("")}</div>
     ${(q.created_at || q.updated_at) ? `<p class="small muted preview-timestamps">作成 ${q.created_at ? `<time datetime="${esc(q.created_at)}">${esc(timestamp.format(new Date(q.created_at)))}</time>` : "—"} ／ 更新 ${q.updated_at ? `<time datetime="${esc(q.updated_at)}">${esc(timestamp.format(new Date(q.updated_at)))}</time>` : "—"}</p>` : ""}
     <section class="explanation">
