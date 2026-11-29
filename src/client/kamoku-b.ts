@@ -1093,7 +1093,7 @@ function renderExerciseView(
     <div class="b-workspace${wideCaseMode ? " wide-case" : ""}" data-mobile-tab="${mobileTab}">
       <div class="b-topbar card">
         <div class="b-topbar-left">
-          <button type="button" class="secondary b-tiny-btn" data-b-back-setup>${ex.persisted ? "中断して保存" : "← 出題条件"}</button>
+          <button type="button" class="secondary b-tiny-btn" data-b-back-setup>${ex.persisted ? "中断" : "← 出題条件"}</button>
           <span class="b-progress-badge">ケース ${currentIndex + 1} / ${ex.items.length}</span>
           <span class="b-case-source">${esc(c.source || c.title)}</span>
         </div>

@@ -2495,8 +2495,8 @@ mark.b-highlight {
 
 /* 空欄絞り込みメモ */
 .b-slot-filter-bar {
-  margin-bottom: 12px;
-  padding: 10px 12px;
+  margin-bottom: 10px;
+  padding: 7px 10px;
   border-radius: 6px;
   background: #f0f6fc;
   border: 1px solid #c5daf2;
@@ -2505,19 +2505,19 @@ mark.b-highlight {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  margin-bottom: 8px;
+  gap: 6px;
+  margin-bottom: 6px;
 }
 .b-slot-filter-controls {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px 10px;
 }
 .b-slot-filter-item {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
 }
@@ -2525,11 +2525,15 @@ mark.b-highlight {
   white-space: nowrap;
 }
 .b-slot-filter-item select {
-  padding: 4px 8px;
+  height: 26px;
+  min-height: 0;
+  line-height: 1.2;
+  padding: 2px 6px;
   border: 1px solid #b6c4d4;
   border-radius: 4px;
   background: #ffffff;
-  font-size: 13px;
+  font-size: 12px;
+  max-width: 170px;
 }
 
 /* マトリックス解答表 */
