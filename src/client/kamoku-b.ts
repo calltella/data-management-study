@@ -58,7 +58,6 @@ let enableSlotFilter = true;
 let currentExercise: BExercise | null = null;
 let currentIndex = 0;
 let currentQuestionIndex = 0;
-let draftChoiceId: number | null = null;
 let mobileTab: "case" | "question" = "case";
 let wideCaseMode = false;
 let markerEnabled = false;
@@ -72,6 +71,7 @@ let noticeText = "";
 let revealing = false;
 
 // 設問ごとの一時的な思考補助状態（key: `${item.id}:${question.id}`）
+const draftChoicesMap = new Map<string, number>();
 const eliminatedChoicesMap = new Map<string, Set<number>>();
 const eliminatedCandidatesMap = new Map<string, Set<string>>();
 const slotFiltersMap = new Map<string, Record<number, string>>();
@@ -117,8 +117,7 @@ function stopTimer(): void {
 function startTimer(item: BExerciseItem): void {
   stopTimer();
   if (!currentExercise?.show_timer) return;
-  const q = item.case_data.questions[currentQuestionIndex];
-  if (!q || item.answers[q.id]) return;
+  if (item.case_data.questions.every((sq) => Boolean(item.answers[sq.id]))) return;
   if (!visibilityBound) {
     document.addEventListener("visibilitychange", onVisibilityChange);
     visibilityBound = true;
@@ -145,13 +144,58 @@ function formatRichText(text: string): string {
   return withSlots.replace(/\n/g, "<br>");
 }
 
+function renderMarkdownBlockContent(content: string): string {
+  const sections = content.split(/\n{2,}/);
+  const html: string[] = [];
+  for (const rawSection of sections) {
+    const lines = rawSection
+      .split("\n")
+      .map((l) => l.trim())
+      .filter((l) => l.length > 0);
+    if (!lines.length) continue;
+
+    let textBuf: string[] = [];
+    let listBuf: string[] = [];
+    const flushText = () => {
+      if (!textBuf.length) return;
+      html.push(`<p class="b-paragraph">${formatRichText(textBuf.join("\n"))}</p>`);
+      textBuf = [];
+    };
+    const flushList = () => {
+      if (!listBuf.length) return;
+      const items = listBuf
+        .map((item) => `<li>${formatRichText(item)}</li>`)
+        .join("");
+      html.push(`<ul class="b-md-list">${items}</ul>`);
+      listBuf = [];
+    };
+
+    for (const line of lines) {
+      if (line.startsWith("#### ")) {
+        flushText();
+        flushList();
+        html.push(`<h4 class="b-md-h4">${formatRichText(line.slice(5))}</h4>`);
+      } else if (line.startsWith("### ")) {
+        flushText();
+        flushList();
+        html.push(`<h3 class="b-md-h3">${formatRichText(line.slice(4))}</h3>`);
+      } else if (line.startsWith("- ")) {
+        flushText();
+        listBuf.push(line.slice(2));
+      } else {
+        flushList();
+        textBuf.push(line);
+      }
+    }
+    flushText();
+    flushList();
+  }
+  return html.join("");
+}
+
 function renderScenarioBlock(block: BScenarioBlock): string {
   if (block.type === "markdown") {
-    const paragraphs = block.content
-      .split(/\n{2,}/)
-      .map((p) => `<p class="b-paragraph">${formatRichText(p.trim())}</p>`)
-      .join("");
-    return `<section class="b-block b-block-text" id="b-ref-${esc(block.id)}" data-b-block="${esc(block.id)}">${paragraphs}</section>`;
+    return `<section class="b-block b-block-text" id="b-ref-${esc(block.id)}" data-b-block="${esc(block.id)}">${renderMarkdownBlockContent(block.content)}</section>`;
   }
   if (block.type === "table") {
     const headerCells = block.headers
@@ -289,9 +333,23 @@ function renderSetupView(ctx: KamokuBContext): void {
   const originalPaidCases = loadedCases.filter(
     (c) => c.published && c.origin === "ai_original" && c.access_tier === "paid",
   );
-  const visibleOriginalCases = canAccessPaid
-    ? [...originalFreeCases, ...originalPaidCases]
-    : originalFreeCases;
+  const statusRank = (c: BCase): number => {
+    const st = c.access_tier === "paid" ? latestStatus.cases[c.id] : undefined;
+    if (!st) return 0; // 無回答
+    return st.all_correct ? 2 : 1; // 間違えた問題(1) ＞ 正解問題(2)
+  };
+  const sortOriginalCases = (cases: BCase[]): BCase[] =>
+    [...cases].sort((a, b) => {
+      if (canAccessPaid && a.access_tier !== b.access_tier) {
+        return a.access_tier === "paid" ? -1 : 1; // 有料ユーザーは無料問題を一番下
+      }
+      const rankDiff = statusRank(a) - statusRank(b);
+      if (rankDiff !== 0) return rankDiff;
+      return a.id.localeCompare(b.id);
+    });
+  const visibleOriginalCases = sortOriginalCases(
+    canAccessPaid ? [...originalPaidCases, ...originalFreeCases] : originalFreeCases,
+  );
   const activeCases =
     activeSetupTab === "sample" ? sampleCases : visibleOriginalCases;
   const majors = loadedCategories.filter((c) => c.level === 1);
@@ -546,7 +604,7 @@ async function resumeActiveExercise(ctx: KamokuBContext): Promise<void> {
     }
     currentIndex = startCaseIdx;
     currentQuestionIndex = startQIdx;
-    draftChoiceId = null;
+    draftChoicesMap.clear();
     mobileTab = "case";
     markerEnabled = false;
     timerPaused = false;
@@ -586,7 +644,7 @@ async function startExerciseWithCases(
       currentExercise = hydrateServerExercise(raw);
       currentIndex = 0;
       currentQuestionIndex = 0;
-      draftChoiceId = null;
+      draftChoicesMap.clear();
       mobileTab = "case";
       markerEnabled = false;
       timerPaused = false;
@@ -614,7 +672,7 @@ async function startExerciseWithCases(
   };
   currentIndex = 0;
   currentQuestionIndex = 0;
-  draftChoiceId = null;
+  draftChoicesMap.clear();
   mobileTab = "case";
   markerEnabled = false;
   timerPaused = false;
@@ -917,9 +975,11 @@ function renderExerciseView(
   const answer = item.answers[q.id];
   const isRevealed = Boolean(item.revealedQuestions[q.id] || item.revealed);
   const locked = Boolean(answer);
-  const selectedId = answer ? answer.selected_choice_id : draftChoiceId;
-  const correctId = answer || isRevealed ? q.correct_choice_id : undefined;
   const stateKey = qStateKey(item, q);
+  const selectedId = answer
+    ? answer.selected_choice_id
+    : (draftChoicesMap.get(stateKey) ?? null);
+  const correctId = answer || isRevealed ? q.correct_choice_id : undefined;
   const eliminatedCandidates =
     eliminatedCandidatesMap.get(stateKey) ?? new Set<string>();
   eliminatedCandidatesMap.set(stateKey, eliminatedCandidates);
@@ -974,32 +1034,48 @@ function renderExerciseView(
       ? renderMatrixChoices(q, item, locked, selectedId, correctId)
       : renderSingleChoices(q, item, locked, selectedId, correctId);
 
+  const isMultiQuestion = c.questions.length > 1;
   const answeredCount = c.questions.filter((sq) => Boolean(item.answers[sq.id])).length;
-  const nextUnansweredIndex = c.questions.findIndex(
-    (sq, idx) => idx !== currentQuestionIndex && !item.answers[sq.id],
+  const allAnswered = answeredCount === c.questions.length;
+  const selectedCount = c.questions.filter(
+    (sq) =>
+      Boolean(item.answers[sq.id]) || draftChoicesMap.has(qStateKey(item, sq)),
+  ).length;
+  const allDraftReady = selectedCount === c.questions.length;
+  const nextUnselectedIndex = c.questions.findIndex(
+    (sq, idx) =>
+      idx !== currentQuestionIndex &&
+      !item.answers[sq.id] &&
+      !draftChoicesMap.has(qStateKey(item, sq)),
   );
-  const questionTabsHtml =
-    c.questions.length > 1
-      ? `<div class="b-subq-bar" role="navigation" aria-label="設問切替">
-          <div class="b-subq-tabs" role="tablist">${c.questions
-            .map((subq, idx) => {
-              const subAns = item.answers[subq.id];
-              const statusClass = subAns
-                ? subAns.correct
-                  ? " is-correct"
-                  : " is-wrong"
-                : " is-pending";
-              const statusText = subAns
-                ? subAns.correct
-                  ? "✓ 正解"
-                  : "× 不正解"
-                : "未回答";
-              return `<button type="button" role="tab" class="b-subq-tab${idx === currentQuestionIndex ? " active" : ""}${statusClass}" data-b-subq="${idx}" aria-selected="${idx === currentQuestionIndex}"><span>設問 ${subq.position}</span><span class="b-subq-status">${statusText}</span></button>`;
-            })
-            .join("")}</div>
-          <span class="b-subq-progress small muted">全${c.questions.length}問中 ${answeredCount}問解答済</span>
-        </div>`
-      : "";
+  const questionTabsHtml = isMultiQuestion
+    ? `<div class="b-subq-bar" role="navigation" aria-label="設問切替">
+        <div class="b-subq-tabs" role="tablist">${c.questions
+          .map((subq, idx) => {
+            const subAns = item.answers[subq.id];
+            const subDraftId = draftChoicesMap.get(qStateKey(item, subq));
+            const subDraftLabel =
+              subDraftId != null
+                ? (subq.choices.find((ch) => ch.id === subDraftId)?.label ?? "")
+                : "";
+            const statusClass = subAns
+              ? subAns.correct
+                ? " is-correct"
+                : " is-wrong"
+              : " is-pending";
+            const statusText = subAns
+              ? subAns.correct
+                ? "✓ 正解"
+                : "× 不正解"
+              : subDraftLabel
+                ? `選択済(${subDraftLabel})`
+                : "未選択";
+            return `<button type="button" role="tab" class="b-subq-tab${idx === currentQuestionIndex ? " active" : ""}${statusClass}" data-b-subq="${idx}" aria-selected="${idx === currentQuestionIndex}"><span>設問 ${subq.position}</span><span class="b-subq-status">${esc(statusText)}</span></button>`;
+          })
+          .join("")}</div>
+        <span class="b-subq-progress small muted">${allAnswered ? `全${c.questions.length}問中 ${answeredCount}問解答済` : `全${c.questions.length}問中 ${selectedCount}問選択済`}</span>
+      </div>`
+    : "";
 
   const pauseIcon = `<svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true"><rect x="3.5" y="2.5" width="3.2" height="11" rx="0.8"/><rect x="9.3" y="2.5" width="3.2" height="11" rx="0.8"/></svg>`;
   const playIcon = `<svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M4.2 2.8a.7.7 0 0 1 1.06-.6l8.1 5.2a.7.7 0 0 1 0 1.2l-8.1 5.2A.7.7 0 0 1 4.2 13.2V2.8z"/></svg>`;
@@ -1062,18 +1138,26 @@ function renderExerciseView(
           <div class="b-choices-section">
             <div class="b-choices-head">
               <h3>解答群</h3>
-              ${!locked ? '<span class="small muted">行を選んで「回答を確定する」を押してください</span>' : ""}
+              ${
+                !locked
+                  ? `<span class="small muted">${isMultiQuestion ? `全${c.questions.length}問の回答を選んでから「全${c.questions.length}問の回答を確定する」を押してください` : "行を選んで「回答を確定する」を押してください"}</span>`
+                  : ""
+              }
             </div>
             ${choicesHtml}
           </div>
 
           <div class="b-submit-bar">
             ${
-              !locked
-                ? `<button type="button" data-b-confirm-answer ${selectedId == null ? "disabled" : ""}>回答を確定する${selectedId != null ? `（${esc(q.choices.find((ch) => ch.id === selectedId)?.label ?? "")}）` : ""}</button>
-                   ${!isRevealed ? '<button type="button" class="secondary" data-b-reveal>先に正答・解説を見る</button>' : ""}`
-                : nextUnansweredIndex >= 0
-                  ? `<button type="button" data-b-next-subq="${nextUnansweredIndex}">次の設問へ進む（設問 ${c.questions[nextUnansweredIndex]!.position}）→</button>`
+              isMultiQuestion
+                ? !allAnswered
+                  ? `${nextUnselectedIndex >= 0 ? `<button type="button" class="secondary" data-b-next-subq="${nextUnselectedIndex}">次の未選択設問へ（設問 ${c.questions[nextUnselectedIndex]!.position}）→</button>` : ""}
+                     <button type="button" data-b-confirm-answer ${allDraftReady ? "" : "disabled"}>全${c.questions.length}問の回答を確定する${allDraftReady ? "" : `（残り${c.questions.length - selectedCount}問）`}</button>
+                     ${!isRevealed ? '<button type="button" class="secondary" data-b-reveal>先に正答・解説を見る</button>' : ""}`
+                  : `<button type="button" data-b-next-case>${isLastCase ? "演習を終了する" : "次のケースへ進む →"}</button>`
+                : !locked
+                  ? `<button type="button" data-b-confirm-answer ${selectedId == null ? "disabled" : ""}>回答を確定する${selectedId != null ? `（${esc(q.choices.find((ch) => ch.id === selectedId)?.label ?? "")}）` : ""}</button>
+                     ${!isRevealed ? '<button type="button" class="secondary" data-b-reveal>先に正答・解説を見る</button>' : ""}`
                   : `<button type="button" data-b-next-case>${isLastCase ? "演習を終了する" : "次のケースへ進む →"}</button>`
             }
           </div>
@@ -1312,7 +1396,6 @@ function bindExerciseEvents(
   document.querySelectorAll<HTMLButtonElement>("[data-b-subq]").forEach((btn) => {
     btn.onclick = () => {
       currentQuestionIndex = Number(btn.dataset.bSubq);
-      draftChoiceId = null;
       renderExerciseView(ctx, "preserve-left");
     };
   });
@@ -1324,10 +1407,6 @@ function bindExerciseEvents(
         (e.currentTarget as HTMLButtonElement).dataset.bNextSubq,
       );
       currentQuestionIndex = nextIdx;
-      draftChoiceId = null;
-      elapsedSeconds = 0;
-      timerPaused = false;
-      timerEverPaused = false;
       renderExerciseView(ctx, "preserve-left");
     });
 
@@ -1373,7 +1452,7 @@ function bindExerciseEvents(
       .querySelectorAll<HTMLButtonElement>("[data-b-pick]")
       .forEach((btn) => {
         btn.onclick = () => {
-          draftChoiceId = Number(btn.dataset.bPick);
+          draftChoicesMap.set(stateKey, Number(btn.dataset.bPick));
           renderExerciseView(ctx, "preserve-all");
         };
       });
@@ -1388,7 +1467,7 @@ function bindExerciseEvents(
           const id = Number(row.dataset.bChoiceRow);
           const elim = eliminatedChoicesMap.get(stateKey);
           if (elim?.has(id)) return;
-          draftChoiceId = id;
+          draftChoicesMap.set(stateKey, id);
           renderExerciseView(ctx, "preserve-all");
         };
       });
@@ -1403,7 +1482,9 @@ function bindExerciseEvents(
           if (set.has(id)) set.delete(id);
           else {
             set.add(id);
-            if (draftChoiceId === id) draftChoiceId = null;
+            if (draftChoicesMap.get(stateKey) === id) {
+              draftChoicesMap.delete(stateKey);
+            }
           }
           eliminatedChoicesMap.set(stateKey, set);
           renderExerciseView(ctx, "preserve-all");
@@ -1411,13 +1492,25 @@ function bindExerciseEvents(
       });
   }
 
-  // 回答確定
+  // 回答確定（複数設問ケースは全設問を一括確定）
   document
     .querySelector("[data-b-confirm-answer]")
     ?.addEventListener("click", () => {
-      if (draftChoiceId == null || revealing) return;
-      const picked = draftChoiceId;
-      const usedReveal = Boolean(item.revealedQuestions[q.id] || item.revealed);
+      if (revealing) return;
+      const targetQuestions =
+        item.case_data.questions.length > 1
+          ? item.case_data.questions.filter((sq) => !item.answers[sq.id])
+          : item.answers[q.id]
+            ? []
+            : [q];
+      if (!targetQuestions.length) return;
+      const picks = targetQuestions.map((sq) => ({
+        sq,
+        key: qStateKey(item, sq),
+        picked: draftChoicesMap.get(qStateKey(item, sq)),
+      }));
+      if (picks.some((p) => p.picked == null)) return;
+
       const recordedElapsed =
         currentExercise?.show_timer && !timerEverPaused ? elapsedSeconds : null;
       revealing = true;
@@ -1425,36 +1518,47 @@ function bindExerciseEvents(
         try {
           stopTimer();
           if (currentExercise?.persisted) {
-            const saved = await ctx.request<BSubmitAnswerResponse>(
-              "b_submit_answer",
-              {
-                p_item_id: item.id,
-                p_question_id: q.id,
-                p_selected_choice_id: picked,
-                p_elapsed_seconds: recordedElapsed,
-                p_used_reveal: usedReveal,
-              },
-            );
-            q.correct_choice_id = saved.correct_choice_id;
-            q.explanation = saved.explanation;
-            item.answers[q.id] = {
-              question_id: saved.question_id,
-              selected_choice_id: saved.selected_choice_id,
-              correct: saved.correct,
-              elapsed_seconds: saved.elapsed_seconds,
-              used_reveal_before_answer: saved.used_reveal_before_answer,
-            };
+            for (const { sq, key, picked } of picks) {
+              const usedReveal = Boolean(
+                item.revealedQuestions[sq.id] || item.revealed,
+              );
+              const saved = await ctx.request<BSubmitAnswerResponse>(
+                "b_submit_answer",
+                {
+                  p_item_id: item.id,
+                  p_question_id: sq.id,
+                  p_selected_choice_id: picked!,
+                  p_elapsed_seconds: recordedElapsed,
+                  p_used_reveal: usedReveal,
+                },
+              );
+              sq.correct_choice_id = saved.correct_choice_id;
+              sq.explanation = saved.explanation;
+              item.answers[sq.id] = {
+                question_id: saved.question_id,
+                selected_choice_id: saved.selected_choice_id,
+                correct: saved.correct,
+                elapsed_seconds: saved.elapsed_seconds,
+                used_reveal_before_answer: saved.used_reveal_before_answer,
+              };
+              draftChoicesMap.delete(key);
+            }
           } else {
             await ensureCaseRevealed(item.case_data, ctx);
-            item.answers[q.id] = {
-              question_id: q.id,
-              selected_choice_id: picked,
-              correct: picked === q.correct_choice_id,
-              elapsed_seconds: recordedElapsed,
-              used_reveal_before_answer: usedReveal,
-            };
+            for (const { sq, key, picked } of picks) {
+              const usedReveal = Boolean(
+                item.revealedQuestions[sq.id] || item.revealed,
+              );
+              item.answers[sq.id] = {
+                question_id: sq.id,
+                selected_choice_id: picked!,
+                correct: picked === sq.correct_choice_id,
+                elapsed_seconds: recordedElapsed,
+                used_reveal_before_answer: usedReveal,
+              };
+              draftChoicesMap.delete(key);
+            }
           }
-          draftChoiceId = null;
           renderExerciseView(ctx, "preserve-all");
           document
             .querySelector(".b-explanation")
@@ -1502,7 +1606,7 @@ function bindExerciseEvents(
       stopTimer();
       currentIndex += 1;
       currentQuestionIndex = 0;
-      draftChoiceId = null;
+      draftChoicesMap.clear();
       mobileTab = "case";
       markerEnabled = false;
       timerPaused = false;

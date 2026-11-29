@@ -2227,6 +2227,36 @@ textarea {
   font-size: 13px;
   line-height: 1.85;
 }
+.b-md-h3 {
+  margin: 16px 0 10px;
+  padding-bottom: 5px;
+  border-bottom: 1px solid #cbd5e1;
+  font-size: 14px;
+  font-weight: 700;
+  color: #1e293b;
+  line-height: 1.5;
+}
+.b-md-h3:first-child {
+  margin-top: 0;
+}
+.b-md-h4 {
+  margin: 14px 0 6px;
+  padding-left: 8px;
+  border-left: 3px solid #1b4d89;
+  font-size: 13px;
+  font-weight: 700;
+  color: #1e293b;
+  line-height: 1.6;
+}
+.b-md-list {
+  margin: 0 0 12px;
+  padding-left: 20px;
+  font-size: 13px;
+  line-height: 1.8;
+}
+.b-md-list li + li {
+  margin-top: 4px;
+}
 .b-slot-pill {
   display: inline-block;
   padding: 0 6px;
