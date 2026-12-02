@@ -354,7 +354,7 @@ test("問題の種類を複数選んでゲスト演習を始められる", async
     },
   }));
   await page.goto("/#practice");
-  const ai = page.getByRole("checkbox", { name: "オリジナル演習問題（AI作成）" });
+  const ai = page.getByRole("checkbox", { name: "デタマネ オリジナル演習問題" });
   const past = page.getByRole("checkbox", { name: "IPA過去問" });
   const sample = page.getByRole("checkbox", { name: "IPA公式サンプル" });
   const start = page.getByRole("button", { name: "最初から出題する", exact: true });

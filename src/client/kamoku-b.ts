@@ -1,3 +1,4 @@
+import { shuffled } from "../model.ts";
 import {
   formatElapsed,
   matchesMatrixFilter,
@@ -55,6 +56,7 @@ let selectedCaseIds: string[] = bSampleCases
   .map((c) => c.id);
 let showTimer = true;
 let enableSlotFilter = true;
+let randomOrder = false;
 let currentExercise: BExercise | null = null;
 let currentIndex = 0;
 let currentQuestionIndex = 0;
@@ -393,6 +395,10 @@ function renderSetupView(ctx: KamokuBContext): void {
           <input type="checkbox" name="b-slot-filter" ${enableSlotFilter ? "checked" : ""}>
           空欄の絞り込みメモを使う
         </label>
+        <label class="check">
+          <input type="checkbox" name="b-random-order" ${randomOrder ? "checked" : ""}>
+          ランダムに出題
+        </label>
       </div>
       <div class="category-actions">
         <button type="button" class="secondary" data-b-case-all>全選択</button>
@@ -408,7 +414,7 @@ function renderSetupView(ctx: KamokuBContext): void {
       visibleOriginalCases.length
         ? `<div class="b-original-trial-block">
             <div class="b-paid-panel-head">
-              <strong>オリジナル演習問題（AI作成）</strong>
+              <strong>デタマネ オリジナル演習問題</strong>
             </div>
             ${renderCaseRows(visibleOriginalCases, true)}
           </div>`
@@ -535,6 +541,7 @@ function renderSetupView(ctx: KamokuBContext): void {
         if (fd) {
           showTimer = fd.has("b-timer");
           enableSlotFilter = fd.has("b-slot-filter");
+          randomOrder = fd.has("b-random-order");
         }
         const target = activeCases.find(
           (c) => c.id === btn.dataset.bDirectCase,
@@ -550,6 +557,7 @@ function renderSetupView(ctx: KamokuBContext): void {
     const checkedIds = fd.getAll("b-case").map(String);
     showTimer = fd.has("b-timer");
     enableSlotFilter = fd.has("b-slot-filter");
+    randomOrder = fd.has("b-random-order");
     if (!checkedIds.length) {
       noticeText = "問題を1つ以上選択してください。";
       renderSetupView(ctx);
@@ -632,11 +640,16 @@ async function startExerciseWithCases(
     return;
   }
 
-  const allPaid = allowedCases.every((c) => c.access_tier === "paid");
+  const orderedCases =
+    randomOrder && allowedCases.length > 1
+      ? shuffled(allowedCases)
+      : allowedCases;
+
+  const allPaid = orderedCases.every((c) => c.access_tier === "paid");
   if (allPaid && usingRemoteDb && ctx.isLoggedIn() && hasPaidAccess) {
     try {
       const raw = await ctx.request<BExercise>("b_start_exercise", {
-        target_case_ids: allowedCases.map((c) => c.id),
+        target_case_ids: orderedCases.map((c) => c.id),
         p_show_timer: showTimer,
         p_enable_slot_filter: enableSlotFilter,
         replace_existing: true,
@@ -662,7 +675,7 @@ async function startExerciseWithCases(
     show_timer: showTimer,
     enable_slot_filter: enableSlotFilter,
     persisted: false,
-    items: allowedCases.map((c) => ({
+    items: orderedCases.map((c) => ({
       id: crypto.randomUUID(),
       case_data: c,
       answers: {},

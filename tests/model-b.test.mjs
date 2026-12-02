@@ -47,7 +47,7 @@ test("公式サンプル2問＋オリジナル体験1問＋有料8問の整合�
 
   assert.equal(q3Case.origin, "ai_original");
   assert.equal(q3Case.access_tier, "free");
-  assert.equal(q3Case.source, "オリジナル演習問題（AI作成）");
+  assert.equal(q3Case.source, "デタマネ オリジナル演習問題");
   assert.equal(q3Case.questions[0].choices.length, 9);
   assert.equal(q3Case.questions[0].candidates?.length, 6);
   assert.equal(q3Case.questions[0].correct_choice_id, 6); // カ
@@ -55,7 +55,7 @@ test("公式サンプル2問＋オリジナル体験1問＋有料8問の整合�
 
   assert.equal(q4Case.origin, "ai_original");
   assert.equal(q4Case.access_tier, "paid");
-  assert.equal(q4Case.source, "オリジナル演習問題（AI作成）");
+  assert.equal(q4Case.source, "デタマネ オリジナル演習問題");
   assert.equal(q4Case.questions[0].choices.length, 9);
   assert.equal(q4Case.questions[0].candidates?.length, 6);
   assert.equal(q4Case.questions[0].correct_choice_id, 8); // ク
@@ -63,7 +63,7 @@ test("公式サンプル2問＋オリジナル体験1問＋有料8問の整合�
 
   assert.equal(q5Case.origin, "ai_original");
   assert.equal(q5Case.access_tier, "paid");
-  assert.equal(q5Case.source, "オリジナル演習問題（AI作成）");
+  assert.equal(q5Case.source, "デタマネ オリジナル演習問題");
   assert.equal(q5Case.questions[0].question_type, "single_choice");
   assert.equal(q5Case.questions[0].choices.length, 5);
   assert.equal(q5Case.questions[0].correct_choice_id, 3); // ウ
@@ -71,7 +71,7 @@ test("公式サンプル2問＋オリジナル体験1問＋有料8問の整合�
 
   assert.equal(q6Case.origin, "ai_original");
   assert.equal(q6Case.access_tier, "paid");
-  assert.equal(q6Case.source, "オリジナル演習問題（AI作成）");
+  assert.equal(q6Case.source, "デタマネ オリジナル演習問題");
   assert.equal(q6Case.questions[0].question_type, "single_choice");
   assert.equal(q6Case.questions[0].candidates?.length, 4);
   assert.equal(q6Case.questions[0].choices.length, 6);

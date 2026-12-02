@@ -55,10 +55,11 @@ let categorySelectionInitialized = false;
 let selectedCategories: string[] = [],
   count = 10,
   shuffle = false,
+  randomOrder = false,
   wrong = false,
   page = 0;
 const questionOrigins = [
-  ["ai_original", "オリジナル演習問題（AI作成）"],
+  ["ai_original", "デタマネ オリジナル演習問題"],
   ["ipa_past", "IPA過去問"],
   ["ipa_sample", "IPA公式サンプル"],
 ] as const;
@@ -83,6 +84,7 @@ type ExerciseConditionSnapshot = {
   selectedCategoryCount: number;
   allCategories: boolean;
   shuffle: boolean;
+  randomOrder?: boolean;
   wrong: boolean;
   count: number;
 };
@@ -110,6 +112,7 @@ function formatExerciseConditions(ex: Exercise): string {
       selectedCategories.length === 0 ||
       selectedCategories.length === categories.filter((c) => c.level === 3).length,
     shuffle,
+    randomOrder,
     wrong,
     count: ex.requested,
   };
@@ -128,6 +131,7 @@ function formatExerciseConditions(ex: Exercise): string {
   const countText = cond.count === 0 ? `全問（${ex.items.length}問）` : `${cond.count}問`;
   return [
     `選択問題: ${originText}（${categoryText}）`,
+    `出題順: ${cond.randomOrder ? "ランダム" : "標準"}`,
     `並び替え: ${cond.shuffle ? "あり" : "なし"}`,
     `間違えた問題: ${cond.wrong ? "のみ" : "含めてすべて"}`,
     `出題数: ${countText}`,
@@ -138,13 +142,13 @@ const ratingStates = new Map<
   { value: number; saved: number; saving: boolean }
 >();
 const labels = ["ア", "イ", "ウ", "エ"];
-const icon = '<img src="/logo.svg" alt="" width="34" height="34">';
+const icon = '<img src="/favicon.svg" alt="" width="40" height="40">';
 function isKamokuBRoute(): boolean {
   return location.hash.slice(1).split("?")[0] === "b-practice";
 }
 function header() {
   const onB = isKamokuBRoute();
-  return `<header><a class="brand" href="#login">${icon}<span>DM STUDY</span></a><nav><a href="${onB ? "#b-practice" : "#practice"}">学習する</a>${session ? '<a href="#history">学習履歴</a><a href="#account">マイページ</a>' : '<a href="#login">ログイン</a>'}${admin ? '<a href="#admin">管理者</a>' : ""}</nav></header>`;
+  return `<header><a class="brand" href="#login">${icon}<span class="brand-text"><span class="brand-title">デタマネ</span><span class="brand-sub">データマネジメント試験 演習問題</span></span></a><nav><a href="${onB ? "#b-practice" : "#practice"}">学習する</a>${session ? '<a href="#history">学習履歴</a><a href="#account">マイページ</a>' : '<a href="#login">ログイン</a>'}${admin ? '<a href="#admin">管理者</a>' : ""}</nav></header>`;
 }
 const adminImageUrls = new Set<string>();
 function releaseAdminImages() {
@@ -155,8 +159,18 @@ function render(content: string) {
   releaseAdminImages();
   app.innerHTML =
     header() +
-    `<main>${startup === "ready" && !configured ? '<div class="banner">サンプルモード · 動作確認用の問題を出題します。回答履歴は保存しません。</div>' : ""}${notice ? `<div role="status" class="notice">${esc(notice)}</div>` : ""}${content}</main><footer>DM STUDY · データマネジメント試験（科目A・科目B）の非公式学習支援アプリ<br><small>© DM STUDY｜問題文・解説データの無断転載・複製・AI学習への利用を禁じます。</small></footer>`;
+    `<main>${startup === "ready" && !configured ? '<div class="banner">サンプルモード · 動作確認用の問題を出題します。回答履歴は保存しません。</div>' : ""}${notice ? `<div role="status" class="notice">${esc(notice)}</div>` : ""}${content}</main><footer>デタマネ · データマネジメント試験（科目A・科目B）の非公式学習支援アプリ<br><small>© デタマネ｜IPA過去問の著作権はIPAに帰属します。過去問の解説およびオリジナル問題の無断転記・複製・AI学習への利用を禁じます。</small></footer>`;
   bind();
+}
+async function readJson<T>(res: Response, endpoint: string): Promise<T> {
+  const ct = res.headers.get("Content-Type") ?? "";
+  const text = await res.text();
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    const snippet = text.replace(/\s+/g, " ").slice(0, 120);
+    throw new Error(`${endpoint} (${res.status} ${ct || "unknown"}): ${snippet}`);
+  }
 }
 async function request<T>(
   name: string,
@@ -167,6 +181,7 @@ async function request<T>(
     : { data: { session: null } };
   const res = await fetch("/api/rpc", {
     method: "POST",
+    cache: "no-store",
     headers: {
       "Content-Type": "application/json",
       ...(data.session
@@ -175,7 +190,7 @@ async function request<T>(
     },
     body: JSON.stringify({ name, args }),
   });
-  const body = (await res.json()) as T & { error?: string };
+  const body = await readJson<T & { error?: string }>(res, `/api/rpc(${name})`);
   if (!res.ok) throw new Error(body.error ?? "通信に失敗しました。");
   return body;
 }
@@ -305,7 +320,7 @@ function practice() {
     return;
   }
   render(
-    `<div class="section-heading"><div><h1>今日の学習を始めましょう。</h1><p class="muted">分野を選んで、自分のペースで取り組めます。</p></div></div><div class="b-setup-tabs b-history-subject-tabs" role="tablist" aria-label="出題の科目切替"><button type="button" role="tab" class="b-setup-tab active" data-practice-subject="a" aria-selected="true">科目A</button><button type="button" role="tab" class="b-setup-tab" data-practice-subject="b" aria-selected="false">科目B</button></div><form id="practice-form" class="card setup"><div class="setup-heading"><h2>出題条件</h2><span class="small muted">公開問題 ${questions.length}問</span></div><fieldset class="practice-origins"><legend>問題の種類</legend>${questionOrigins.map(([origin, label]) => `<label class="check"><input type="checkbox" name="origin" value="${origin}" ${selectedOrigins.includes(origin) ? "checked" : ""}>${label}</label>`).join("")}</fieldset><div class="categories">${categoryOptions()}<div class="category-controls"><div class="settings"><label class="count-setting">出題数<select name="count">${[10, 15, 20, 25, 30, 0].map((n) => `<option value="${n}" ${count === n ? "selected" : ""}>${n || "全部"}</option>`).join("")}</select></label><label class="check"><input name="shuffle" type="checkbox" ${shuffle ? "checked" : ""}>選択肢を並べ替える</label><label class="check"><input name="wrong" type="checkbox" ${wrong ? "checked" : ""} ${!session ? "disabled" : ""}>最後の回答が不正解の問題だけ</label></div><div class="category-actions"><button type="button" class="secondary" data-category-selection="all">全選択</button><button type="button" class="secondary" data-category-selection="none">全解除</button></div></div></div><section class="setup-guidance muted likelihood-guide" aria-labelledby="likelihood-guide-title"><p><strong id="likelihood-guide-title">AIの出題予想</strong>　IPAの科目Aシラバス案と公式サンプル問題をもとに、科目Aとの関連度を5段階で評価しています。</p>
+    `<div class="section-heading"><div><h1>今日の学習を始めましょう。</h1><p class="muted">分野を選んで、自分のペースで取り組めます。</p></div></div><div class="b-setup-tabs b-history-subject-tabs" role="tablist" aria-label="出題の科目切替"><button type="button" role="tab" class="b-setup-tab active" data-practice-subject="a" aria-selected="true">科目A</button><button type="button" role="tab" class="b-setup-tab" data-practice-subject="b" aria-selected="false">科目B</button></div><form id="practice-form" class="card setup"><div class="setup-heading"><h2>出題条件</h2><span class="small muted">公開問題 ${questions.length}問</span></div><fieldset class="practice-origins"><legend>問題の種類</legend>${questionOrigins.map(([origin, label]) => `<label class="check"><input type="checkbox" name="origin" value="${origin}" ${selectedOrigins.includes(origin) ? "checked" : ""}>${label}</label>`).join("")}</fieldset><div class="categories">${categoryOptions()}<div class="category-controls"><div class="settings"><label class="count-setting">出題数<select name="count">${[10, 15, 20, 25, 30, 0].map((n) => `<option value="${n}" ${count === n ? "selected" : ""}>${n || "全部"}</option>`).join("")}</select></label><label class="check"><input name="randomOrder" type="checkbox" ${randomOrder ? "checked" : ""}>ランダムに出題</label><label class="check"><input name="shuffle" type="checkbox" ${shuffle ? "checked" : ""}>選択肢を並べ替える</label><label class="check"><input name="wrong" type="checkbox" ${wrong ? "checked" : ""} ${!session ? "disabled" : ""}>最後の回答が不正解の問題だけ</label></div><div class="category-actions"><button type="button" class="secondary" data-category-selection="all">全選択</button><button type="button" class="secondary" data-category-selection="none">全解除</button></div></div></div><section class="setup-guidance muted likelihood-guide" aria-labelledby="likelihood-guide-title"><p><strong id="likelihood-guide-title">AIの出題予想</strong>　IPAの科目Aシラバス案と公式サンプル問題をもとに、科目Aとの関連度を5段階で評価しています。</p>
     <details>
       <summary>5段階の意味を見る</summary>
       <dl>
@@ -363,6 +378,7 @@ function practice() {
       selectedCategories = f.getAll("category").map(String);
       selectedOrigins = f.getAll("origin").map(String);
       count = Number(f.get("count"));
+      randomOrder = f.has("randomOrder");
       shuffle = f.has("shuffle");
       wrong = f.has("wrong");
       if (!selectedCategories.length) {
@@ -389,13 +405,17 @@ async function start() {
         wrong_only: wrong,
         shuffle_choices: shuffle,
         replace_existing: true,
+        random_order: randomOrder,
       });
     else {
-      const candidates = shuffled(
-        questions.filter((q) =>
-          selectedOrigins.includes(q.origin) &&
-          includesCategory(q.category_id, selectedCategories, categories),
-        ),
+      const filtered = questions.filter((q) =>
+        selectedOrigins.includes(q.origin) &&
+        includesCategory(q.category_id, selectedCategories, categories),
+      );
+      const candidates = (
+        randomOrder
+          ? shuffled(filtered)
+          : [...filtered].sort((a, b) => a.id.localeCompare(b.id))
       ).slice(0, count || undefined);
       if (!candidates.length)
         throw new Error("条件に合う問題がありません。分類を変更してください。");
@@ -421,6 +441,7 @@ async function start() {
         selectedCategories.length === 0 ||
         (totalLeafCategories > 0 && selectedCategories.length >= totalLeafCategories),
       shuffle,
+      randomOrder,
       wrong,
       count,
     });
@@ -577,12 +598,10 @@ function showQuestion() {
     : "未評価";
   render(
     `<section class="card question">
-      <div class="question-meta"><p class="question-breadcrumb" role="navigation" aria-label="出題条件"><a href="#practice" data-action="conditions">出題条件</a> <span class="breadcrumb-separator">»</span> <span>${esc(formatExerciseConditions(exercise!))}</span></p>
-        ${publicId ? `<p class="question-public-id"><code>${esc(publicId)}</code></p>` : ""}
-      </div>
+      <div class="question-meta"><p class="question-breadcrumb" role="navigation" aria-label="出題条件"><a href="#practice" data-action="conditions">出題条件</a> <span class="breadcrumb-separator">»</span> <span>${esc(formatExerciseConditions(exercise!))}</span></p></div>
       <div class="question-title-row">
         <h1 class="question-source">${esc(source || q.title)}</h1>
-        ${canEdit ? '<button type="button" class="question-edit-control" data-edit-exercise="body">問題を編集</button>' : ""}
+        ${publicId || canEdit ? `<div class="question-title-aside">${publicId ? `<p class="question-public-id"><code>${esc(publicId)}</code></p>` : ""}${canEdit ? '<button type="button" class="question-edit-control" data-edit-exercise="body">問題を編集</button>' : ""}</div>` : ""}
       </div>
       <div class="question-heading"><h2 class="question-number">問 ${index + 1} <span>／ ${exercise!.items.length}問</span></h2>${historyIcons}
         <div class="question-heading-tools">
@@ -865,6 +884,7 @@ function bindHistoryEvents(reload: () => Promise<void>) {
         selectedCategories.length === 0 ||
         (totalLeafCategories > 0 && selectedCategories.length >= totalLeafCategories),
       shuffle,
+      randomOrder,
       wrong,
       count,
     });
@@ -1787,13 +1807,14 @@ async function syncUser() {
   admin = false;
   if (session) {
     const res = await fetch("/api/me", {
+      cache: "no-store",
       headers: { Authorization: `Bearer ${session.access_token}` },
     });
     if (!res.ok) {
       await auth.auth.signOut();
       session = null;
     } else {
-      const me = (await res.json()) as { user: { admin: boolean } };
+      const me = await readJson<{ user: { admin: boolean } }>(res, "/api/me");
       admin = me.user.admin;
     }
   }
@@ -1803,11 +1824,12 @@ async function init() {
     '<section class="card" role="status"><h1>学習の準備をしています…</h1><div class="startup-loading" aria-hidden="true"></div></section>',
   );
   try {
-    const config = (await (await fetch("/api/config")).json()) as {
+    const configRes = await fetch("/api/config", { cache: "no-store" });
+    const config = await readJson<{
       configured: boolean;
       url: string;
       key: string;
-    };
+    }>(configRes, "/api/config");
     configured =
       config.configured && !new URL(location.href).searchParams.has("demo");
     if (configured) {
