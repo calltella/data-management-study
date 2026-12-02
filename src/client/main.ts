@@ -155,7 +155,7 @@ function render(content: string) {
   releaseAdminImages();
   app.innerHTML =
     header() +
-    `<main>${startup === "ready" && !configured ? '<div class="banner">サンプルモード · 動作確認用の問題を出題します。回答履歴は保存しません。</div>' : ""}${notice ? `<div role="status" class="notice">${esc(notice)}</div>` : ""}${content}</main><footer>DM STUDY · データマネジメント試験（科目A・科目B）の非公式学習支援アプリ</footer>`;
+    `<main>${startup === "ready" && !configured ? '<div class="banner">サンプルモード · 動作確認用の問題を出題します。回答履歴は保存しません。</div>' : ""}${notice ? `<div role="status" class="notice">${esc(notice)}</div>` : ""}${content}</main><footer>DM STUDY · データマネジメント試験（科目A・科目B）の非公式学習支援アプリ<br><small>© DM STUDY｜問題文・解説データの無断転載・複製・AI学習への利用を禁じます。</small></footer>`;
   bind();
 }
 async function request<T>(
