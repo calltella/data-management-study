@@ -91,7 +91,7 @@ begin
   insert into study.question_reviews as r
     (question_id, content_revision, status, note, reviewed_by, reviewed_at)
   values
-    (dm_admin_save_question_review.question_id, current_revision, dm_admin_save_question_review.status, clean_note, auth.uid(), now())
+    (dm_admin_save_question_review.question_id, current_revision, dm_admin_save_question_review.status, clean_note, study.request_user_id(), now())
   on conflict on constraint question_reviews_pkey do update set
     status = excluded.status,
     note = excluded.note,
