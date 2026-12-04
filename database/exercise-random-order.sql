@@ -39,42 +39,49 @@ begin
     select c.id from study.categories c join selected s on c.parent_id = s.id
   )
   select array_agg(
-    candidate.id
+    ordered.id
     order by
-      case when coalesce(random_order, false) then 0 else candidate.priority end,
-      case when coalesce(random_order, false) then null else candidate.answered_at_order end asc nulls last,
-      candidate.draw
+      case when coalesce(random_order, false) then 0 else ordered.priority end,
+      case when coalesce(random_order, false) then null::timestamptz else ordered.answered_at_order end asc nulls last,
+      ordered.draw
   )
   into ids
   from (
     select
-      q.id,
-      case when last_answer.correct is null then 0
-           when last_answer.correct = false then 1
-           else 2 end as priority,
-      case when last_answer.correct is true then ans.answered_at else null end as answered_at_order,
-      random() as draw
-    from study.questions q
-    left join study.latest last_answer
-      on last_answer.question_id = q.id and last_answer.user_id = study.request_user_id()
-    left join lateral (
-      select a.answered_at
-      from study.answers a
-      where a.user_id = study.request_user_id()
-        and a.question_id = q.id
-      order by a.sequence desc
-      limit 1
-    ) ans on last_answer.correct is true
-    where q.published
-      and q.origin = any(question_origins)
-      and (cardinality(category_ids) = 0 or q.category_id in (select id from selected))
-      and (not wrong_only or last_answer.correct is false)
+      candidate.id,
+      candidate.priority,
+      candidate.answered_at_order,
+      candidate.draw
+    from (
+      select
+        q.id,
+        case when last_answer.correct is null then 0
+             when last_answer.correct = false then 1
+             else 2 end as priority,
+        case when last_answer.correct is true then ans.answered_at else null end as answered_at_order,
+        random() as draw
+      from study.questions q
+      left join study.latest last_answer
+        on last_answer.question_id = q.id and last_answer.user_id = study.request_user_id()
+      left join lateral (
+        select a.answered_at
+        from study.answers a
+        where a.user_id = study.request_user_id()
+          and a.question_id = q.id
+        order by a.sequence desc
+        limit 1
+      ) ans on last_answer.correct is true
+      where q.published
+        and q.origin = any(question_origins)
+        and (cardinality(category_ids) = 0 or q.category_id in (select id from selected))
+        and (not wrong_only or last_answer.correct is false)
+    ) candidate
     order by
-      case when coalesce(random_order, false) then 0 else priority end,
-      case when coalesce(random_order, false) then null else answered_at_order end asc nulls last,
-      draw
+      case when coalesce(random_order, false) then 0 else candidate.priority end,
+      case when coalesce(random_order, false) then null::timestamptz else candidate.answered_at_order end asc nulls last,
+      candidate.draw
     limit case when question_count = 0 then null else question_count end
-  ) candidate;
+  ) ordered;
 
   if ids is null then raise exception '条件に合う問題がありません。'; end if;
 
