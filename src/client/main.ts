@@ -1652,6 +1652,13 @@ function showQuestionPreview(
   const reviewStatus = questionReviewStatus(q);
   const initialNote = q.review?.note || (reviewStatus === "stale" ? q.review?.latest_note : "") || "";
   const canResetReview = reviewStatus !== "unreviewed" && reviewStatus !== "stale";
+  const originLabel =
+    q.origin === "ipa_past"
+      ? "IPA過去問"
+      : q.origin === "ipa_sample"
+        ? "IPA公式サンプル"
+        : "オリジナル問題";
+  const originClass = q.origin === "ipa_past" || q.origin === "ipa_sample" ? q.origin : "ai_original";
   const navMarkup = options
     ? `<div class="admin-preview-nav">
         <button type="button" class="secondary small-button" data-preview-prev ${options.index <= 0 ? "disabled" : ""}>← 前の問題</button>
@@ -1691,6 +1698,10 @@ function showQuestionPreview(
       <h2 class="preview-title" tabindex="-1">${esc(q.id)} · ${esc(q.title)}</h2>
       <button type="button" id="preview-edit" class="question-edit-control">${afterSave ? "もう一度編集する" : "問題を編集する"}</button>
     </div>
+    <p class="small preview-origin-row">
+      <span class="badge origin-badge origin-${esc(originClass)}">${esc(originLabel)}</span>
+      <span class="muted">出典: ${esc(q.source || "未設定")}</span>
+    </p>
     ${questionBodyMarkup(q, "question-body", imageOnly)}
     ${imageOnly ? `<figure class="question-figure"><img class="question-image" src="${esc(officialPage)}" alt="${q.id === "DMQ-0079" ? "公式冊子の関数従属性と選択肢" : "公式冊子の問題と選択肢"}"></figure>` : q.asset_key ? `<figure class="question-figure"><img id="admin-saved-image" class="question-image" alt="${afterSave ? "保存した問題の図表" : "問題の図表"}"></figure>` : ""}
     <div class="choices ${choiceLayout(q, imageOnly)}">${choices.map((c, i) => `<div class="choice ${c.id === q.correct ? "correct" : ""}">
@@ -1704,7 +1715,6 @@ function showQuestionPreview(
       ${details ? `<h3 class="choice-explanations-title">選択肢ごとの解説</h3><ul class="choice-explanations">${details}</ul>` : ""}
     </section>
     ${q.origin === "ai_original" ? adminDifficultyDetails(q.difficulty_assessment) : ""}
-    <p class="small muted preview-source">${esc(q.source)}</p>
     ${reviewPanelMarkup}
   </section>`;
   if (q.asset_key && !imageOnly) void loadAdminImage(q, "#admin-saved-image");

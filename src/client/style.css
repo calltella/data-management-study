@@ -3108,3 +3108,24 @@ mark.b-highlight {
   flex-wrap: wrap;
   gap: 8px;
 }
+.preview-origin-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: -4px 0 12px;
+}
+.origin-badge {
+  font-weight: 600;
+}
+.origin-badge.origin-ipa_past,
+.origin-badge.origin-ipa_sample {
+  background: #e0f2fe;
+  color: #0369a1;
+  border-color: #bae6fd;
+}
+.origin-badge.origin-ai_original {
+  background: #ede9fe;
+  color: #5b21b6;
+  border-color: #ddd6fe;
+}
