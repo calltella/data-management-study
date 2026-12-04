@@ -1,7 +1,4 @@
 {
-  // Copilot のチャット・補完など組み込み AI 機能を無効化
-  "chat.disableAIFeatures": false,
-
   // インデントと保存時の整形
   "editor.tabSize": 2,
   "editor.insertSpaces": true,
@@ -12,62 +9,37 @@
     "editor.formatOnSave": true,
     "editor.defaultFormatter": "vscode.typescript-language-features"
   },
-  "[typescriptreact]": {
-    "editor.formatOnSave": true,
-    "editor.defaultFormatter": "vscode.typescript-language-features"
-  },
-
-  // プロジェクトに導入済みの TypeScript を選択できるようにする
+  // プロジェクトに導入済みの TypeScript を使用
   "js/ts.tsdk.path": "./node_modules/typescript/lib",
-  "js/ts.tsserver.maxMemory": 4096,
-  "js/ts.tsserver.automaticTypeAcquisition.enabled": false,
-  "js/ts.tsserver.experimental.enableProjectDiagnostics": false,
-  "js/ts.validate.enabled": true,
-
-  // Tailwind CSS 4 とコメント付き設定ファイル
-  "files.associations": {
-    "*.css": "tailwindcss",
-    "wrangler.json": "jsonc"
-  },
-
-  // 依存パッケージと Next.js / OpenNext / Wrangler の生成物を非表示
+  // 依存パッケージと Vite / Cloudflare / Playwright の生成物を除外
   "files.exclude": {
     "**/node_modules": true,
     "**/.git": true,
-    "**/.next": true,
-    "**/.open-next": true,
+    "**/.cloudflare": true,
     "**/.wrangler": true,
     "**/dist": true,
-    "**/out": true,
-    "**/coverage": true,
-    "**/*.tsbuildinfo": true
+    "**/shared/laravel-apline12": true,
+    "**/shared/laravel-rust": true,
   },
   "files.watcherExclude": {
     "**/node_modules/**": true,
     "**/.git/**": true,
-    "**/.next/**": true,
-    "**/.open-next/**": true,
+    "**/.cloudflare/**": true,
     "**/.wrangler/**": true,
-    "**/dist/**": true,
-    "**/out/**": true,
-    "**/coverage/**": true
+    "**/dist/**": true
   },
   "search.exclude": {
     "**/node_modules": true,
-    "**/.next": true,
-    "**/.open-next": true,
+    "**/.cloudflare": true,
     "**/.wrangler": true,
     "**/dist": true,
-    "**/out": true,
-    "**/coverage": true,
-    "**/*.tsbuildinfo": true
+    "**/test-results": true,
+    "**/playwright-report": true
   },
   "search.followSymlinks": false,
-
   // コンテナ内でのポート自動転送を抑制
   "remote.autoForwardPorts": false,
   "remote.restoreForwardedPorts": false,
-
   // 表示設定
   "editor.minimap.enabled": false,
   "breadcrumbs.enabled": false

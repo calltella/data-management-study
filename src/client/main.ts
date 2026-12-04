@@ -77,6 +77,7 @@ const adminFilters = {
   aiOnly: false,
   needsReviewOnly: false,
   unpublishedOnly: false,
+  reviewStatus: "" as "" | "pending" | "approved" | "needs_fix" | "hold",
 };
 const exerciseConditionStorageKey = "dm_last_exercise_conditions";
 type ExerciseConditionSnapshot = {
@@ -952,6 +953,13 @@ const timestamp = new Intl.DateTimeFormat("ja-JP", {
   hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
 });
 
+type AdminReviewStatus = "unreviewed" | "approved" | "needs_fix" | "hold" | "stale";
+type AdminReview = {
+  status: AdminReviewStatus;
+  note: string;
+  reviewed_at: string | null;
+  latest_note?: string | null;
+};
 type AdminDifficulty = {
   level: 1 | 2 | 3 | null;
   status: "ready" | "needs_review" | "stale" | "unassessed";
@@ -962,9 +970,33 @@ type AdminDifficulty = {
 };
 type AdminQuestion = Question & {
   difficulty_assessment?: AdminDifficulty;
+  review?: AdminReview;
+  content_revision?: number;
   created_at?: string | null;
   updated_at?: string | null;
 };
+
+const reviewStatusLabels: Record<AdminReviewStatus, string> = {
+  unreviewed: "未確認",
+  approved: "確認OK",
+  needs_fix: "要修正",
+  hold: "保留",
+  stale: "再確認",
+};
+
+function questionReviewStatus(q: AdminQuestion): AdminReviewStatus {
+  return q.review?.status ?? "unreviewed";
+}
+
+function isReviewPending(q: AdminQuestion) {
+  const status = questionReviewStatus(q);
+  return status === "unreviewed" || status === "stale";
+}
+
+function reviewBadgeMarkup(q: AdminQuestion) {
+  const status = questionReviewStatus(q);
+  return `<span class="badge review-badge review-${esc(status)}">${esc(reviewStatusLabels[status])}</span>`;
+}
 
 const difficultyLabels = { 1: "基礎", 2: "標準", 3: "応用" };
 const difficultyStatuses = {
@@ -1018,12 +1050,18 @@ async function adminView(previewId?: string) {
     const reviewCount = items.filter(
       (q) => q.difficulty_assessment?.status === "needs_review",
     ).length;
+    const pendingCount = items.filter(isReviewPending).length;
+    const needsFixCount = items.filter(
+      (q) => questionReviewStatus(q) === "needs_fix",
+    ).length;
     return {
       category: c,
       total: items.length,
       published: publishedCount,
       unpublished: items.length - publishedCount,
       needsReview: reviewCount,
+      pendingReview: pendingCount,
+      needsFix: needsFixCount,
       basic: countByLevel(items, 1),
       standard: countByLevel(items, 2),
       advanced: countByLevel(items, 3),
@@ -1033,13 +1071,27 @@ async function adminView(previewId?: string) {
   const totalNeedsReview = list.filter(
     (q) => q.difficulty_assessment?.status === "needs_review",
   ).length;
+  const totalPendingReview = list.filter(isReviewPending).length;
+  const totalApprovedReview = list.filter(
+    (q) => questionReviewStatus(q) === "approved",
+  ).length;
+  const totalNeedsFix = list.filter(
+    (q) => questionReviewStatus(q) === "needs_fix",
+  ).length;
+  const totalHoldReview = list.filter(
+    (q) => questionReviewStatus(q) === "hold",
+  ).length;
   const totalBasic = countByLevel(list, 1);
   const totalStandard = countByLevel(list, 2);
   const totalAdvanced = countByLevel(list, 3);
+  const statusCellMarkup = (q: AdminQuestion) => {
+    const note = q.review?.note || (questionReviewStatus(q) === "stale" ? q.review?.latest_note : "") || "";
+    return `<div class="admin-status-badges"><span class="badge">${q.published ? "公開" : "非公開"}</span>${reviewBadgeMarkup(q)}${note ? `<span class="small muted admin-review-note-snippet" title="${esc(note)}">${esc(note)}</span>` : ""}</div>`;
+  };
   render(
-    `<div class="section-heading admin-section-heading"><h1>管理者メニュー</h1><p class="small muted">問題の内容を確認し、公開状態を管理します。</p></div><section class="card"><div class="admin-category-filters"><label>大分類<select id="admin-major" aria-label="大分類"></select></label><label>中分類<select id="admin-middle" aria-label="中分類"></select></label><label>小分類<select id="admin-minor" aria-label="小分類"></select></label></div><label for="search">問題を検索</label><div class="admin-search-row"><div class="admin-search"><input id="search" value="${esc(adminFilters.term)}" placeholder="問題文・問題ID（UUID）で検索"><button type="button" id="admin-search-clear" class="secondary" aria-label="検索をクリア" ${adminFilters.term ? "" : "hidden"}>×</button></div><div class="admin-filter-checks"><label class="admin-check"><input type="checkbox" id="admin-ai-only" ${adminFilters.aiOnly ? "checked" : ""}>AI問題のみ</label><label class="admin-check"><input type="checkbox" id="admin-needs-review" ${adminFilters.needsReviewOnly ? "checked" : ""}>要レビューのみ</label><label class="admin-check"><input type="checkbox" id="admin-unpublished-only" ${adminFilters.unpublishedOnly ? "checked" : ""}>非公開</label></div></div><div class="admin-status-bar"><p id="admin-result-count" class="small muted" role="status"></p><div class="admin-status-actions"><button type="button" id="admin-reset-filters" class="secondary small-button" hidden>分類別一覧に戻る</button><button type="button" id="admin-show-all" class="secondary small-button">すべて表示</button></div></div><section id="admin-category-summary" class="admin-summary-section"><h2 class="admin-summary-heading">分類別の登録状況</h2><div class="admin-table-scroll"><table class="history-table admin-summary-table"><thead><tr><th>大分類</th><th>登録</th><th>公開</th><th>非公開</th><th>要レビュー</th><th>基礎</th><th>標準</th><th>応用</th></tr></thead><tbody>${categorySummaryRows.map((row) => `<tr><td><button type="button" class="history-category" data-select-major="${esc(row.category.id)}">${esc(row.category.name)}</button></td><td>${row.total}</td><td>${row.published}</td><td>${row.unpublished}</td><td>${row.needsReview}</td><td>${row.basic}</td><td>${row.standard}</td><td>${row.advanced}</td></tr>`).join("")}</tbody><tfoot><tr><td>合計</td><td>${list.length}</td><td>${totalPublished}</td><td>${list.length - totalPublished}</td><td>${totalNeedsReview}</td><td>${totalBasic}</td><td>${totalStandard}</td><td>${totalAdvanced}</td></tr></tfoot></table></div></section><p id="admin-no-results" hidden>条件に合う問題がありません。</p><div id="admin-list" class="admin-table-scroll" hidden><table class="admin-table"><thead><tr><th>問題</th><th>分類</th><th>評価</th><th>状態</th><th>操作</th></tr></thead><tbody>${list.map((q) => {
+    `<div class="section-heading admin-section-heading"><h1>管理者メニュー</h1><p class="small muted">問題の内容を確認し、公開状態と品質検品を管理します。</p></div><section class="card"><div class="admin-category-filters"><label>大分類<select id="admin-major" aria-label="大分類"></select></label><label>中分類<select id="admin-middle" aria-label="中分類"></select></label><label>小分類<select id="admin-minor" aria-label="小分類"></select></label></div><label for="search">問題を検索</label><div class="admin-search-row"><div class="admin-search"><input id="search" value="${esc(adminFilters.term)}" placeholder="問題文・問題ID（UUID）で検索"><button type="button" id="admin-search-clear" class="secondary" aria-label="検索をクリア" ${adminFilters.term ? "" : "hidden"}>×</button></div><div class="admin-filter-checks"><label class="admin-check">検品<select id="admin-review-status" aria-label="検品状態"><option value="">すべて</option><option value="pending" ${adminFilters.reviewStatus === "pending" ? "selected" : ""}>未確認・再確認</option><option value="approved" ${adminFilters.reviewStatus === "approved" ? "selected" : ""}>確認OK</option><option value="needs_fix" ${adminFilters.reviewStatus === "needs_fix" ? "selected" : ""}>要修正</option><option value="hold" ${adminFilters.reviewStatus === "hold" ? "selected" : ""}>保留</option></select></label><label class="admin-check"><input type="checkbox" id="admin-ai-only" ${adminFilters.aiOnly ? "checked" : ""}>AI問題のみ</label><label class="admin-check"><input type="checkbox" id="admin-needs-review" ${adminFilters.needsReviewOnly ? "checked" : ""}>AI要レビュー</label><label class="admin-check"><input type="checkbox" id="admin-unpublished-only" ${adminFilters.unpublishedOnly ? "checked" : ""}>非公開</label></div></div><div class="admin-status-bar"><p id="admin-result-count" class="small muted" role="status"></p><div class="admin-status-actions"><span id="admin-review-progress" class="small muted">検品OK ${totalApprovedReview} ／ 未確認 ${totalPendingReview} ／ 要修正 ${totalNeedsFix} ／ 保留 ${totalHoldReview}</span><button type="button" id="admin-reset-filters" class="secondary small-button" hidden>分類別一覧に戻る</button><button type="button" id="admin-show-all" class="secondary small-button">すべて表示</button></div></div><section id="admin-category-summary" class="admin-summary-section"><h2 class="admin-summary-heading">分類別の登録状況</h2><div class="admin-table-scroll"><table class="history-table admin-summary-table"><thead><tr><th>大分類</th><th>登録</th><th>公開</th><th>非公開</th><th>未確認</th><th>要修正</th><th>AI要レビュー</th><th>基礎</th><th>標準</th><th>応用</th></tr></thead><tbody>${categorySummaryRows.map((row) => `<tr><td><button type="button" class="history-category" data-select-major="${esc(row.category.id)}">${esc(row.category.name)}</button></td><td>${row.total}</td><td>${row.published}</td><td>${row.unpublished}</td><td>${row.pendingReview}</td><td>${row.needsFix}</td><td>${row.needsReview}</td><td>${row.basic}</td><td>${row.standard}</td><td>${row.advanced}</td></tr>`).join("")}</tbody><tfoot><tr><td>合計</td><td>${list.length}</td><td>${totalPublished}</td><td>${list.length - totalPublished}</td><td>${totalPendingReview}</td><td>${totalNeedsFix}</td><td>${totalNeedsReview}</td><td>${totalBasic}</td><td>${totalStandard}</td><td>${totalAdvanced}</td></tr></tfoot></table></div></section><p id="admin-no-results" hidden>条件に合う問題がありません。</p><div id="admin-list" class="admin-table-scroll" hidden><table class="admin-table"><thead><tr><th>問題</th><th>分類</th><th>評価</th><th>状態</th><th>操作</th></tr></thead><tbody>${list.map((q) => {
       const trail = categoryTrail(q.category_id);
-      return `<tr data-question-id="${esc(q.id)}" data-search="${esc([q.id, q.public_id, q.title, q.body].join(" "))}"><td><div class="admin-question-details">${q.public_id ? `<small class="admin-question-id muted">${esc(q.public_id)}</small>` : ""}<strong class="admin-question-title">${esc(q.title)}</strong><span class="admin-question-source small muted">${esc(q.source || "出典未設定")}</span></div></td><td class="admin-category-cell small">${esc(trail.join(" / ") || "未分類")}</td><td>${q.origin === "ai_original" ? `<div class="admin-question-metrics small"><span>AI難易度 ${esc(adminDifficultyLabel(q.difficulty_assessment))}</span><span class="muted">利用者評価 ${q.rating_average == null ? "未評価" : Number(q.rating_average).toFixed(1)} / ${q.rating_count ?? 0}件</span></div>` : '<span class="small muted">—</span>'}</td><td><span class="badge">${q.published ? "公開" : "非公開"}</span></td><td><div class="admin-question-actions"><button type="button" data-preview="${esc(q.id)}" class="admin-text-action" aria-haspopup="dialog" aria-controls="admin-question-dialog">プレビュー</button><button type="button" data-edit="${esc(q.id)}" class="admin-text-action" aria-haspopup="dialog" aria-controls="admin-question-dialog">確認・編集</button></div></td></tr>`;
+      return `<tr data-question-id="${esc(q.id)}" data-search="${esc([q.id, q.public_id, q.title, q.body, q.review?.note ?? ""].join(" "))}"><td><div class="admin-question-details">${q.public_id ? `<small class="admin-question-id muted">${esc(q.public_id)}</small>` : ""}<strong class="admin-question-title">${esc(q.title)}</strong><span class="admin-question-source small muted">${esc(q.source || "出典未設定")}</span></div></td><td class="admin-category-cell small">${esc(trail.join(" / ") || "未分類")}</td><td>${q.origin === "ai_original" ? `<div class="admin-question-metrics small"><span>AI難易度 ${esc(adminDifficultyLabel(q.difficulty_assessment))}</span><span class="muted">利用者評価 ${q.rating_average == null ? "未評価" : Number(q.rating_average).toFixed(1)} / ${q.rating_count ?? 0}件</span></div>` : '<span class="small muted">—</span>'}</td><td class="admin-status-cell">${statusCellMarkup(q)}</td><td><div class="admin-question-actions"><button type="button" data-preview="${esc(q.id)}" class="admin-text-action" aria-haspopup="dialog" aria-controls="admin-question-dialog">プレビュー</button><button type="button" data-edit="${esc(q.id)}" class="admin-text-action" aria-haspopup="dialog" aria-controls="admin-question-dialog">確認・編集</button></div></td></tr>`;
     }).join("")}</tbody></table></div></section><dialog id="admin-question-dialog" aria-labelledby="admin-question-dialog-title"><div class="question-edit-heading"><h2 id="admin-question-dialog-title" tabindex="-1"></h2><button type="button" class="secondary admin-dialog-close" data-close-admin-question aria-label="閉じる">×</button></div><div id="editor"></div></dialog>`,
   );
   const major = document.querySelector<HTMLSelectElement>("#admin-major")!;
@@ -1092,6 +1144,29 @@ async function adminView(previewId?: string) {
   const aiOnlyCheck = document.querySelector<HTMLInputElement>("#admin-ai-only")!;
   const needsReviewCheck = document.querySelector<HTMLInputElement>("#admin-needs-review")!;
   const unpublishedOnlyCheck = document.querySelector<HTMLInputElement>("#admin-unpublished-only")!;
+  const reviewStatusSelect = document.querySelector<HTMLSelectElement>("#admin-review-status")!;
+  let visibleIds: string[] = [];
+  const refreshAdminRow = (q: AdminQuestion) => {
+    const row = document.querySelector<HTMLElement>(`#admin-list [data-question-id="${CSS.escape(q.id)}"]`);
+    if (row) {
+      row.dataset.search = [q.id, q.public_id, q.title, q.body, q.review?.note ?? ""].join(" ");
+      const cell = row.querySelector<HTMLElement>(".admin-status-cell");
+      if (cell) cell.innerHTML = statusCellMarkup(q);
+    }
+    const progress = document.querySelector<HTMLElement>("#admin-review-progress");
+    if (progress) {
+      const ok = list.filter((item) => questionReviewStatus(item) === "approved").length;
+      const pendingCount = list.filter(isReviewPending).length;
+      const fix = list.filter((item) => questionReviewStatus(item) === "needs_fix").length;
+      const hold = list.filter((item) => questionReviewStatus(item) === "hold").length;
+      progress.textContent = `検品OK ${ok} ／ 未確認 ${pendingCount} ／ 要修正 ${fix} ／ 保留 ${hold}`;
+    }
+  };
+  const matchesReviewStatus = (q: AdminQuestion) => {
+    if (!adminFilters.reviewStatus) return true;
+    if (adminFilters.reviewStatus === "pending") return isReviewPending(q);
+    return questionReviewStatus(q) === adminFilters.reviewStatus;
+  };
   const applyFilters = () => {
     const selected =
       adminFilters.minor || adminFilters.middle || adminFilters.major;
@@ -1105,12 +1180,14 @@ async function adminView(previewId?: string) {
       adminFilters.showAll ||
       adminFilters.aiOnly ||
       adminFilters.needsReviewOnly ||
-      adminFilters.unpublishedOnly,
+      adminFilters.unpublishedOnly ||
+      adminFilters.reviewStatus,
     );
     summarySection.hidden = active;
     showAllButton.hidden = active;
     resetFiltersButton.hidden = !active;
     if (!active) {
+      visibleIds = [];
       adminList.hidden = true;
       document.querySelector<HTMLElement>("#admin-no-results")!.hidden = true;
       document.querySelector("#admin-result-count")!.textContent =
@@ -1118,6 +1195,7 @@ async function adminView(previewId?: string) {
       return;
     }
     let visible = 0;
+    visibleIds = [];
     document
       .querySelectorAll<HTMLElement>("#admin-list [data-question-id]")
       .forEach((row) => {
@@ -1129,12 +1207,16 @@ async function adminView(previewId?: string) {
           (!adminFilters.needsReviewOnly ||
             q.difficulty_assessment?.status === "needs_review") &&
           (!adminFilters.unpublishedOnly || !q.published) &&
+          matchesReviewStatus(q) &&
           row.dataset
             .search!.normalize("NFKC")
             .toLocaleLowerCase("ja")
             .includes(term);
         row.hidden = !matches;
-        if (matches) visible++;
+        if (matches) {
+          visible++;
+          visibleIds.push(q.id);
+        }
       });
     adminList.hidden = visible === 0;
     document.querySelector("#admin-result-count")!.textContent =
@@ -1188,6 +1270,10 @@ async function adminView(previewId?: string) {
     adminFilters.unpublishedOnly = unpublishedOnlyCheck.checked;
     applyFilters();
   };
+  reviewStatusSelect.onchange = () => {
+    adminFilters.reviewStatus = reviewStatusSelect.value as typeof adminFilters.reviewStatus;
+    applyFilters();
+  };
   const search = document.querySelector<HTMLInputElement>("#search")!;
   const clearSearch = document.querySelector<HTMLButtonElement>("#admin-search-clear")!;
   resetFiltersButton.onclick = () => {
@@ -1199,11 +1285,13 @@ async function adminView(previewId?: string) {
     adminFilters.aiOnly = false;
     adminFilters.needsReviewOnly = false;
     adminFilters.unpublishedOnly = false;
+    adminFilters.reviewStatus = "";
     search.value = "";
     clearSearch.hidden = true;
     aiOnlyCheck.checked = false;
     needsReviewCheck.checked = false;
     unpublishedOnlyCheck.checked = false;
+    reviewStatusSelect.value = "";
     updateOptions();
     applyFilters();
   };
@@ -1252,9 +1340,53 @@ async function adminView(previewId?: string) {
     showDialog();
     editor.querySelector<HTMLInputElement>('input[name="title"]')?.focus();
   };
-  const preview = (question: AdminQuestion, afterSave = false) => {
+  const preview = (question: AdminQuestion, afterSave = false, sequence?: string[]) => {
+    const ids = sequence ?? (visibleIds.includes(question.id) ? visibleIds : [question.id]);
+    const index = ids.indexOf(question.id);
     title.textContent = afterSave ? "保存後のプレビュー" : "問題のプレビュー";
-    showQuestionPreview(editor, question, () => edit(question), afterSave);
+    showQuestionPreview(
+      editor,
+      question,
+      () => edit(question),
+      afterSave,
+      {
+        index,
+        total: ids.length,
+        onNavigate: (nextIndex) => {
+          const next = byId.get(ids[nextIndex]);
+          if (next) {
+            dialog.scrollTop = 0;
+            preview(next, false, ids);
+          }
+        },
+        onSaveReview: async (payload, advance) => {
+          const saved = await request<{
+            question_id: string;
+            published: boolean;
+            review: AdminReview;
+          }>("admin_save_question_review", {
+            question_id: question.id,
+            status: payload.status,
+            note: payload.note,
+            published: payload.published ?? null,
+          });
+          question.published = saved.published;
+          question.review = saved.review;
+          refreshAdminRow(question);
+          if (advance && index >= 0 && index + 1 < ids.length) {
+            const next = byId.get(ids[index + 1]);
+            if (next) {
+              dialog.scrollTop = 0;
+              preview(next, false, ids);
+              return true;
+            }
+          }
+          dialog.scrollTop = 0;
+          preview(question, false, ids);
+          return false;
+        },
+      },
+    );
     showDialog();
     editor.querySelector("h2")?.focus({ preventScroll: true });
   };
@@ -1493,14 +1625,64 @@ async function loadAdminImageUrl(image: HTMLImageElement, src: string) {
     }
   }
 }
-function showQuestionPreview(editor: HTMLElement, q: AdminQuestion, edit: () => void, afterSave: boolean) {
+type PreviewReviewPayload = {
+  status: "unreviewed" | "approved" | "needs_fix" | "hold";
+  note: string;
+  published?: boolean;
+};
+type PreviewOptions = {
+  index: number;
+  total: number;
+  onNavigate: (nextIndex: number) => void;
+  onSaveReview: (payload: PreviewReviewPayload, advance: boolean) => Promise<boolean>;
+};
+function showQuestionPreview(
+  editor: HTMLElement,
+  q: AdminQuestion,
+  edit: () => void,
+  afterSave: boolean,
+  options?: PreviewOptions,
+) {
   releaseAdminImages();
   const officialPage = officialQuestionPage(q);
   const imageOnly = Boolean(officialPage);
   const choices = q.choices;
   const trail = categoryTrail(q.category_id);
   const details = choiceExplanationRows(q, choices.map(({ id }) => id), q.correct, imageOnly, true);
+  const reviewStatus = questionReviewStatus(q);
+  const initialNote = q.review?.note || (reviewStatus === "stale" ? q.review?.latest_note : "") || "";
+  const canResetReview = reviewStatus !== "unreviewed" && reviewStatus !== "stale";
+  const navMarkup = options
+    ? `<div class="admin-preview-nav">
+        <button type="button" class="secondary small-button" data-preview-prev ${options.index <= 0 ? "disabled" : ""}>← 前の問題</button>
+        <span class="small muted admin-preview-counter">${options.index + 1} / ${options.total} 問目</span>
+        <button type="button" class="secondary small-button" data-preview-next ${options.index + 1 >= options.total ? "disabled" : ""}>次の問題 →</button>
+      </div>`
+    : "";
+  const reviewPanelMarkup = options
+    ? `<section class="admin-review-panel" aria-label="管理者検品">
+        <div class="admin-review-header">
+          <div class="admin-review-status-group">
+            <strong>品質検品</strong>
+            ${reviewBadgeMarkup(q)}
+            <span class="small muted">Rev.${q.content_revision ?? 1}</span>
+          </div>
+          ${q.review?.reviewed_at ? `<span class="small muted">確認日時: <time datetime="${esc(q.review.reviewed_at)}">${esc(timestamp.format(new Date(q.review.reviewed_at)))}</time></span>` : ""}
+        </div>
+        ${reviewStatus === "stale" && q.review?.latest_note ? `<p class="small muted admin-review-stale-hint">問題が更新されたため再確認が必要です（前回のメモを引き継いでいます）。</p>` : ""}
+        <label class="admin-review-note-label">確認・修正メモ<textarea id="admin-review-note" rows="2" placeholder="違和感や修正点があれば記入してください（任意）">${esc(initialNote)}</textarea></label>
+        <div class="admin-review-actions">
+          <button type="button" data-review-save="approved" data-review-advance="true">確認OK${options.index + 1 < options.total ? "（次へ）" : ""}</button>
+          <button type="button" class="secondary" data-review-save="needs_fix" data-review-advance="true">要修正${options.index + 1 < options.total ? "（次へ）" : ""}</button>
+          <button type="button" class="secondary" data-review-save="hold" data-review-advance="false">保留</button>
+          <button type="button" class="secondary" data-review-toggle-published>${q.published ? "非公開にする" : "公開する"}</button>
+          ${canResetReview ? `<button type="button" class="secondary" data-review-save="unreviewed" data-review-advance="false">未確認に戻す</button>` : ""}
+        </div>
+        <p id="admin-review-error" class="editor-error" role="alert" hidden></p>
+      </section>`
+    : "";
   editor.innerHTML = `<section id="saved-question-preview" class="saved-question-preview">
+    ${navMarkup}
     <div class="question-meta">
       <p class="question-breadcrumb">${trail.map((name) => esc(name)).join(' <span class="breadcrumb-separator">»</span> ')} ／ ${q.published ? "公開" : "非公開"}</p>
       ${q.public_id ? `<p class="question-public-id"><code>${esc(q.public_id)}</code></p>` : ""}
@@ -1523,12 +1705,64 @@ function showQuestionPreview(editor: HTMLElement, q: AdminQuestion, edit: () => 
     </section>
     ${q.origin === "ai_original" ? adminDifficultyDetails(q.difficulty_assessment) : ""}
     <p class="small muted preview-source">${esc(q.source)}</p>
+    ${reviewPanelMarkup}
   </section>`;
   if (q.asset_key && !imageOnly) void loadAdminImage(q, "#admin-saved-image");
   editor.querySelectorAll<HTMLImageElement>("[data-diagram-url]").forEach((image) => {
     void loadAdminImageUrl(image, image.dataset.diagramUrl!);
   });
   editor.querySelector<HTMLButtonElement>("#preview-edit")!.onclick = edit;
+  const dialog = editor.closest("dialog");
+  if (dialog) dialog.onkeydown = null;
+  if (options) {
+    const prevBtn = editor.querySelector<HTMLButtonElement>("[data-preview-prev]");
+    const nextBtn = editor.querySelector<HTMLButtonElement>("[data-preview-next]");
+    if (prevBtn) prevBtn.onclick = () => options.onNavigate(options.index - 1);
+    if (nextBtn) nextBtn.onclick = () => options.onNavigate(options.index + 1);
+    if (dialog) {
+      dialog.onkeydown = (event) => {
+        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        const target = event.target;
+        if (target instanceof HTMLElement && /^(TEXTAREA|INPUT|SELECT)$/.test(target.tagName)) return;
+        if (event.key === "ArrowLeft" && options.index > 0) {
+          event.preventDefault();
+          options.onNavigate(options.index - 1);
+        } else if (event.key === "ArrowRight" && options.index + 1 < options.total) {
+          event.preventDefault();
+          options.onNavigate(options.index + 1);
+        }
+      };
+    }
+    const noteInput = editor.querySelector<HTMLTextAreaElement>("#admin-review-note")!;
+    const reviewError = editor.querySelector<HTMLElement>("#admin-review-error")!;
+    const actionButtons = Array.from(editor.querySelectorAll<HTMLButtonElement>(".admin-review-actions button"));
+    const runSave = async (payload: PreviewReviewPayload, advance: boolean) => {
+      actionButtons.forEach((b) => { b.disabled = true; });
+      reviewError.hidden = true;
+      try {
+        await options.onSaveReview(payload, advance);
+      } catch (error) {
+        reviewError.textContent = message(error);
+        reviewError.hidden = false;
+        actionButtons.forEach((b) => { b.disabled = false; });
+      }
+    };
+    editor.querySelectorAll<HTMLButtonElement>("[data-review-save]").forEach((button) => {
+      button.onclick = () => {
+        const status = button.dataset.reviewSave as PreviewReviewPayload["status"];
+        const advance = button.dataset.reviewAdvance === "true";
+        void runSave({ status, note: noteInput.value }, advance);
+      };
+    });
+    const togglePubBtn = editor.querySelector<HTMLButtonElement>("[data-review-toggle-published]");
+    if (togglePubBtn) {
+      togglePubBtn.onclick = () => {
+        const currentStatus: PreviewReviewPayload["status"] =
+          reviewStatus === "stale" ? "unreviewed" : reviewStatus;
+        void runSave({ status: currentStatus, note: noteInput.value, published: !q.published }, false);
+      };
+    }
+  }
 }
 async function account() {
   if (!session) {

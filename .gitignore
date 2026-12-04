@@ -10,6 +10,7 @@ dist/
 .DS_Store
 
 # 作業説明とローカル作業ルール
+shared/
 docs/
 AGENTS.md
 

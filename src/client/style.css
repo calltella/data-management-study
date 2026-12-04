@@ -2866,6 +2866,7 @@ mark.b-highlight {
   color: #b91c1c;
 }
 .b-history-subject-tabs {
+  gap: 0;
   margin-top: 0;
   margin-bottom: 0;
   border-bottom: 0;
@@ -2873,16 +2874,22 @@ mark.b-highlight {
   z-index: 2;
 }
 .b-history-subject-tabs .b-setup-tab {
+  min-height: 32px;
   border-color: #d8dee4;
   border-bottom: 1px solid #d8dee4;
-  border-radius: 10px 10px 0 0;
-  padding: 10px 22px;
+  border-radius: 8px 8px 0 0;
+  padding: 5px 20px;
   margin-bottom: -1px;
+}
+.b-history-subject-tabs .b-setup-tab + .b-setup-tab {
+  margin-left: -1px;
 }
 .b-history-subject-tabs .b-setup-tab.active {
   background: #ffffff;
   border-color: #d8dee4;
   border-bottom-color: #ffffff;
+  position: relative;
+  z-index: 1;
 }
 .b-history-subject-tabs + .card {
   margin-top: 0;
@@ -3007,4 +3014,97 @@ mark.b-highlight {
   .b-workspace[data-mobile-tab="question"] .b-pane-left {
     display: none;
   }
+}
+
+/* ===== 管理者：品質検品・連続プレビュー ===== */
+.admin-status-badges {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+.admin-review-note-snippet {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.review-badge {
+  font-weight: 600;
+}
+.review-badge.review-approved {
+  background: #dcfce7;
+  color: #166534;
+  border-color: #bbf7d0;
+}
+.review-badge.review-needs_fix {
+  background: #fee2e2;
+  color: #991b1b;
+  border-color: #fecaca;
+}
+.review-badge.review-hold {
+  background: #fef3c7;
+  color: #92400e;
+  border-color: #fde68a;
+}
+.review-badge.review-stale {
+  background: #dbeafe;
+  color: #1e40af;
+  border-color: #bfdbfe;
+}
+.review-badge.review-unreviewed {
+  background: #f3f4f6;
+  color: #4b5563;
+  border-color: #e5e7eb;
+}
+.admin-preview-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 10px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid #e5e7eb;
+}
+.admin-preview-counter {
+  font-variant-numeric: tabular-nums;
+}
+.admin-review-panel {
+  margin-top: 16px;
+  padding: 12px 14px;
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+  background: #f8fafc;
+}
+.admin-review-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.admin-review-status-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.admin-review-stale-hint {
+  margin: 0 0 8px;
+  color: #1e40af;
+}
+.admin-review-note-label {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 10px;
+}
+.admin-review-note-label textarea {
+  margin-top: 4px;
+  min-height: 54px;
+}
+.admin-review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
