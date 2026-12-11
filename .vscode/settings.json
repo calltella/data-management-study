@@ -42,5 +42,36 @@
   "remote.restoreForwardedPorts": false,
   // 表示設定
   "editor.minimap.enabled": false,
-  "breadcrumbs.enabled": false
+  "breadcrumbs.enabled": false,
+  // どのコマンドを自動承認するか
+  // 読み取り専用や安全なローカル検証コマンドは true に、
+  // 状態を変更する破壊的・対話的・本番影響のあるコマンドは false に設定します。
+  "chat.tools.terminal.autoApprove": {
+    // 自動実行する（true）
+    "git status": true,
+    "git branch": true,
+    "git diff": true,
+    "git log": true,
+    "ls": true,
+    "pwd": true,
+    "npm test": true,
+    "npm run typecheck": true,
+    "npm run build": true,
+    "npx tsc": true,
+    "convert": true,
+    "node": true,
+    "npx cf r2": true,
+    "npx cf deploy": true,
+
+    // 自動実行しない（false）
+    "npm run dev": false,
+    "npm run deploy": false,
+
+    "git push": false,
+    "git merge": false,
+    "git reset": false,
+    "npm install": false,
+    "npm i": false,
+    "gcloud auth login": false
+  }
 }
