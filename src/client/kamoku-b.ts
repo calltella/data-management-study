@@ -1,4 +1,4 @@
-import { shuffled } from "../model.ts";
+import { formatDurationJapanese, shuffled } from "../model.ts";
 import {
   formatElapsed,
   matchesMatrixFilter,
@@ -966,11 +966,38 @@ function renderExerciseView(
         sum + Object.values(it.answers).filter((a) => a.correct).length,
       0,
     );
+    const accuracyText =
+      totalQuestions > 0
+        ? `${Math.round((correctCount / totalQuestions) * 100)}%`
+        : "—";
+    const totalElapsedSeconds = ex.show_timer
+      ? ex.items.reduce((sum, it) => {
+          if (typeof it.elapsed_seconds === "number") return sum + it.elapsed_seconds;
+          const maxAns = Object.values(it.answers).reduce(
+            (mx, a) =>
+              typeof a.elapsed_seconds === "number" && a.elapsed_seconds > mx
+                ? a.elapsed_seconds
+                : mx,
+            0,
+          );
+          return sum + maxAns;
+        }, 0)
+      : null;
+    const elapsedText =
+      totalElapsedSeconds != null
+        ? formatDurationJapanese(totalElapsedSeconds)
+        : null;
     ctx.render(`
       <section class="card completed">
-        <span class="eyebrow">WELL DONE</span>
-        <h1>科目B 演習が完了しました。</h1>
-        <p>${correctCount}問正解 ／ ${totalQuestions}問</p>
+        <div class="completed-header">
+          <span class="eyebrow">WELL DONE</span>
+          <h1>科目B 演習が完了しました。</h1>
+          <div class="completed-stats">
+            <div class="completed-stat"><span class="muted small">正答率</span><strong class="completed-accuracy">${esc(accuracyText)}</strong></div>
+            <div class="completed-stat"><span class="muted small">正答数</span><strong class="completed-score">${correctCount}問正解 ／ ${totalQuestions}問</strong></div>
+            ${elapsedText ? `<div class="completed-stat"><span class="muted small">所要時間</span><strong class="completed-duration">${esc(elapsedText)}</strong></div>` : ""}
+          </div>
+        </div>
         <div class="setup-actions" style="justify-content:center;">
           <button type="button" data-b-finish>科目Bの出題条件へ戻る</button>
         </div>
@@ -1008,6 +1035,9 @@ function renderExerciseView(
   const scenarioHtml = c.scenario_blocks.map(renderScenarioBlock).join("");
   const casePublicId =
     c.public_id ?? loadedCases.find((lc) => lc.id === c.id)?.public_id;
+  const showCasePublicId = Boolean(
+    casePublicId && (ctx.isAdmin() || new URLSearchParams(location.search).get("debug") === "1"),
+  );
   const savedMarkedHtml = markedScenarioHtmlMap.get(item);
   const scenarioBodyContent =
     savedMarkedHtml ??
@@ -1016,7 +1046,7 @@ function renderExerciseView(
                 <h1>${esc(c.title)}</h1>
                 <span class="b-badge ${c.access_tier === "free" ? "b-badge-free" : "b-badge-paid"}">${c.access_tier === "free" ? "無料" : "有料"}</span>
               </div>
-              ${casePublicId ? `<p class="question-public-id b-case-public-id"><code>${esc(casePublicId)}</code></p>` : ""}
+              ${showCasePublicId ? `<p class="question-public-id b-case-public-id"><code>${esc(casePublicId)}</code></p>` : ""}
             </div>
             ${scenarioHtml}`;
 
@@ -1421,6 +1451,11 @@ function bindExerciseEvents(
       );
       currentQuestionIndex = nextIdx;
       renderExerciseView(ctx, "preserve-left");
+      if (window.matchMedia("(max-width: 640px)").matches) {
+        document
+          .querySelector<HTMLElement>(".b-prompt-box")
+          ?.scrollIntoView({ behavior: "auto", block: "start" });
+      }
     });
 
   // 候補文（一）〜（六）の除外トグル
@@ -1617,6 +1652,9 @@ function bindExerciseEvents(
     .querySelector("[data-b-next-case]")
     ?.addEventListener("click", () => {
       stopTimer();
+      if (currentExercise?.show_timer) {
+        item.elapsed_seconds = elapsedSeconds;
+      }
       currentIndex += 1;
       currentQuestionIndex = 0;
       draftChoicesMap.clear();
@@ -1626,6 +1664,11 @@ function bindExerciseEvents(
       timerEverPaused = false;
       elapsedSeconds = 0;
       renderExerciseView(ctx);
+      if (window.matchMedia("(max-width: 640px)").matches) {
+        document
+          .querySelector<HTMLElement>(".b-workspace")
+          ?.scrollIntoView({ behavior: "auto", block: "start" });
+      }
     });
 }
 

@@ -8,6 +8,9 @@ import {
   includesCategory,
   orderedCategories,
   relabelExplanation,
+  summarizeExerciseResult,
+  balancedShuffledQuestions,
+  formatDurationJapanese,
   type Category,
   type Question,
   type Exercise,
@@ -27,6 +30,8 @@ import {
   renderKamokuB,
   startKamokuBSingleCase,
 } from "./kamoku-b.ts";
+import { bSampleCases } from "../kamoku-b-samples.ts";
+import type { BCatalogResponse } from "../model-b.ts";
 const app = document.querySelector<HTMLDivElement>("#app")!;
 const esc = (v: unknown) =>
   String(v ?? "").replace(
@@ -46,6 +51,22 @@ let categories: Category[] = [],
   exercise: Exercise | null = null,
   index = 0,
   revealed: Question | null = null;
+let exerciseStartedAt: number | null = null,
+  exerciseElapsedSeconds: number | null = null;
+function resetExerciseTimer(startNow = false) {
+  exerciseStartedAt = startNow ? Date.now() : null;
+  exerciseElapsedSeconds = null;
+}
+function finalizeExerciseElapsed(): number | null {
+  if (exerciseElapsedSeconds != null) return exerciseElapsedSeconds;
+  if (exerciseStartedAt == null) return null;
+  exerciseElapsedSeconds = Math.max(
+    0,
+    Math.floor((Date.now() - exerciseStartedAt) / 1000),
+  );
+  exerciseStartedAt = null;
+  return exerciseElapsedSeconds;
+}
 let pending: { item: string; selected: number } | null = null,
   notice = "",
   authMode = "login",
@@ -55,9 +76,13 @@ let categorySelectionInitialized = false;
 let selectedCategories: string[] = [],
   count = 10,
   shuffle = false,
-  randomOrder = false,
+  randomOrder = true,
   wrong = false,
   page = 0;
+let bFreeCases = bSampleCases.filter(
+  (c) => c.published && c.access_tier === "free",
+).length;
+let bTotalCases = bSampleCases.filter((c) => c.published).length;
 const questionOrigins = [
   ["ai_original", "デタマネ オリジナル演習問題"],
   ["ipa_past", "IPA過去問"],
@@ -106,6 +131,9 @@ function saveExerciseConditions(snapshot: ExerciseConditionSnapshot) {
   }
 }
 function formatExerciseConditions(ex: Exercise): string {
+  if (ex.localOnly) {
+    return `間違えた問題の復習（${ex.items.length}問）`;
+  }
   const cond = lastExerciseConditions ?? {
     origins: selectedOrigins,
     selectedCategoryCount: selectedCategories.length,
@@ -149,7 +177,7 @@ function isKamokuBRoute(): boolean {
 }
 function header() {
   const onB = isKamokuBRoute();
-  return `<header><a class="brand" href="#login">${icon}<span class="brand-text"><span class="brand-title">デタマネ</span><span class="brand-sub">データマネジメント試験 演習問題</span></span></a><nav><a href="${onB ? "#b-practice" : "#practice"}">学習する</a>${session ? '<a href="#history">学習履歴</a><a href="#account">マイページ</a>' : '<a href="#login">ログイン</a>'}${admin ? '<a href="#admin">管理者</a>' : ""}</nav></header>`;
+  return `<header><div class="header-inner"><a class="brand" href="#">${icon}<span class="brand-text"><span class="brand-title">デタマネ</span><span class="brand-sub">データマネジメント試験 演習問題</span></span></a><nav><a href="${onB ? "#b-practice" : "#practice"}">学習する</a>${session ? '<a href="#history">学習履歴</a><a href="#account">マイページ</a>' : '<a href="#login">ログイン</a>'}${admin ? '<a href="#admin">管理者</a>' : ""}</nav></div></header>`;
 }
 const adminImageUrls = new Set<string>();
 function releaseAdminImages() {
@@ -160,7 +188,7 @@ function render(content: string) {
   releaseAdminImages();
   app.innerHTML =
     header() +
-    `<main>${startup === "ready" && !configured ? '<div class="banner">サンプルモード · 動作確認用の問題を出題します。回答履歴は保存しません。</div>' : ""}${notice ? `<div role="status" class="notice">${esc(notice)}</div>` : ""}${content}</main><footer>デタマネ · データマネジメント試験（科目A・科目B）の非公式学習支援アプリ<br><small>© デタマネ｜IPA過去問の著作権はIPAに帰属します。過去問の解説およびオリジナル問題の無断転記・複製・AI学習への利用を禁じます。</small></footer>`;
+    `<main${startup === "loading" ? ' aria-busy="true"' : ""}>${startup === "ready" && !configured ? '<div class="banner">サンプルモード · 動作確認用の問題を出題します。回答履歴は保存しません。</div>' : ""}${notice ? `<div role="status" class="notice">${esc(notice)}</div>` : ""}${content}</main><footer><div class="footer-inner">デタマネ · データマネジメント試験（科目A・科目B）の非公式学習支援アプリ<br><small>© デタマネ｜IPA過去問の著作権はIPAに帰属します。過去問の解説およびオリジナル問題の無断転記・複製・AI学習への利用を禁じます。</small></div></footer>`;
   bind();
 }
 async function readJson<T>(res: Response, endpoint: string): Promise<T> {
@@ -197,12 +225,28 @@ async function request<T>(
 }
 async function load() {
   if (configured) {
-    const catalog = await request<{
-      categories: Category[];
-      questions: Question[];
-    }>("catalog");
+    const [catalogResult, bCatalogResult] = await Promise.allSettled([
+      request<{
+        categories: Category[];
+        questions: Question[];
+      }>("catalog"),
+      request<BCatalogResponse>("b_catalog"),
+    ]);
+    if (catalogResult.status === "rejected") throw catalogResult.reason;
+    const catalog = catalogResult.value;
     categories = orderedCategories(catalog.categories);
     questions = catalog.questions;
+    if (bCatalogResult.status === "fulfilled") {
+      const bc = bCatalogResult.value;
+      const freeCount = bc.cases.filter(
+        (c) => c.published && c.access_tier === "free",
+      ).length;
+      const paidCount = bc.has_paid_access
+        ? bc.cases.filter((c) => c.published && c.access_tier === "paid").length
+        : (bc.paid_total_count ?? 0);
+      bFreeCases = freeCount;
+      bTotalCases = freeCount + paidCount;
+    }
   } else {
     const data = (await (await fetch("/api/demo")).json()) as {
       categories: Category[];
@@ -210,6 +254,10 @@ async function load() {
     };
     categories = orderedCategories(data.categories);
     questions = data.questions;
+    bFreeCases = bSampleCases.filter(
+      (c) => c.published && c.access_tier === "free",
+    ).length;
+    bTotalCases = bSampleCases.filter((c) => c.published).length;
   }
   if (exercise) {
     const latest = new Map(questions.map((q) => [q.id, q]));
@@ -233,7 +281,39 @@ function button(
 ) {
   return `<button data-action="${action}" class="${secondary ? "secondary" : ""}" ${disabled ? "disabled" : ""}>${text}</button>`;
 }
-function login() {
+function scrollToQuestionTopOnMobile() {
+  if (!window.matchMedia("(max-width: 640px)").matches) return;
+  const target =
+    document.querySelector<HTMLElement>(".question-heading") ??
+    document.querySelector<HTMLElement>(".question") ??
+    document.querySelector<HTMLElement>(".completed");
+  if (target) {
+    target.scrollIntoView({ behavior: "auto", block: "start" });
+  } else {
+    window.scrollTo({ top: 0, behavior: "auto" });
+  }
+}
+
+function authModeTab(text: string, mode: "login" | "register" | "reset") {
+  const active = authMode === mode;
+  return `<button type="button" data-action="mode-${mode}" class="auth-mode-tab${active ? " is-active" : ""}" aria-pressed="${active}">${text}</button>`;
+}
+
+function focusAuthSection(smooth = true) {
+  const section = document.querySelector<HTMLElement>("#login-section");
+  if (!section) return;
+  section.scrollIntoView({
+    behavior: smooth ? "smooth" : "auto",
+    block: "start",
+  });
+  const focusTarget =
+    section.querySelector<HTMLElement>(
+      'input[name="email"], input[name="password"]',
+    ) ?? section;
+  focusTarget.focus({ preventScroll: true });
+}
+
+function login(options: { focusAuth?: boolean } = {}) {
   const title =
     authMode === "register"
       ? "新規登録"
@@ -242,9 +322,77 @@ function login() {
         : authMode === "password"
           ? "新しいパスワード"
           : "おかえりなさい";
+  const majorCategories = categories.filter((c) => c.level === 1);
+  const categoryCountText = majorCategories.length ? `${majorCategories.length}分野` : "";
+  const subjectABadge =
+    questions.length > 0
+      ? `公開 ${questions.length}問${categoryCountText ? `・${categoryCountText}` : ""}`
+      : "演習問題";
+  const subjectBBadge =
+    bTotalCases > bFreeCases
+      ? `資料タブ・タイマー付き｜全${bTotalCases}問（無料${bFreeCases}問）`
+      : `資料タブ・タイマー付き｜無料${bFreeCases}問`;
+  const categoryChips = majorCategories
+    .map(
+      (c) =>
+        `<span class="home-category-chip">${esc(c.name)} <small>(${publishedQuestionCount(c.id)}問)</small></span>`,
+    )
+    .join("");
   render(
-    `<div class="login-layout"><section class="welcome"><span class="eyebrow">LEARN EVERY DAY</span><h1>毎日の一問が、<br>確かな理解につながる。</h1><p>分野を選んで演習。解説を読んで、苦手を復習。<br>あなたのペースで、科目Aの学習を進めましょう。</p><div class="callout"><h2>登録なしでも、今すぐ一問。</h2><p>ゲストの回答履歴・中断位置は保存されません。</p><a class="button secondary" href="#practice">ログインせずに始める</a></div><section class="exam-info"><h2>2027年度開始予定の新しい試験に向けて</h2><p>データマネジメント試験（仮称）の科目Aを学ぶアプリです。IPA公表のシラバス案を参考にした非公式の学習支援です。</p><p class="small">名称・実施予定は変更される場合があります。</p><a target="_blank" rel="noopener noreferrer" href="https://www.ipa.go.jp/shiken/syllabus/henkou/2026/20260630.html">IPA公式：試験概要・シラバス案 ↗</a><br><a target="_blank" rel="noopener noreferrer" href="https://www.ipa.go.jp/shiken/syllabus/henkou/2026/20260622.html">IPA公式：サンプル問題 ↗</a></section></section><section class="card auth-card"><h2>${title}</h2><p class="muted">${authMode === "register" ? "メールアドレスだけで登録できます。ログイン用パスワードをメールでお送りします。確認リンクの操作は不要です。" : session ? "ログインしています。演習を始められます。" : "ログインして学習の続きを始めましょう。"}</p><form id="auth-form">${authMode !== "password" ? '<label>メールアドレス<input name="email" type="email" autocomplete="email" required placeholder="you@example.com"></label>' : ""}${authMode === "login" || authMode === "password" ? '<label>パスワード<input name="password" type="password" minlength="8" autocomplete="' + (authMode === "login" ? "current-password" : "new-password") + '" required placeholder="8文字以上"></label>' : ""}<button ${!configured ? "disabled" : ""}>${authMode === "login" ? "ログイン" : authMode === "register" ? "登録してパスワードを受け取る" : authMode === "reset" ? "再設定リンクを送る" : "パスワードを変更"}</button></form><p role="status">${esc(authMessage)}</p><div class="auth-links">${button("ログイン", "mode-login", true)}${button("新規登録", "mode-register", true)}${button("パスワードを忘れた方", "mode-reset", true)}</div></section></div>`,
+    `<div class="home-layout">
+      <section class="welcome home-hero">
+        <span class="eyebrow">LEARN EVERY DAY</span>
+        <h1>毎日の一問が、<br>確かな理解につながる。</h1>
+        <p>登録なしで即開始できます。科目A（四肢択一）と科目B（ケース演習）の両方に対応し、解説を読んでデータマネジメントの知識を自分のペースで定着させられます。</p>
+        <div class="home-cta-actions">
+          <a class="button home-primary-cta" href="#practice">ログインせずに始める</a>
+          <a class="button secondary" href="#b-practice">科目Bを試す（無料${bFreeCases}問）</a>
+          <a class="home-login-jump" href="#login" data-action="scroll-login">${session ? "アカウント状態を見る ↓" : "ログイン・新規登録はこちら ↓"}</a>
+        </div>
+        <div class="home-subjects">
+          <article class="card home-subject-card">
+            <span class="home-subject-badge">${esc(subjectABadge)}</span>
+            <h2>科目A（四肢択一）</h2>
+            <p class="muted">登録なしで即開始でき、出題数や分野を絞って練習できます。選択肢ごとの解説や図解にも対応しています。</p>
+            ${categoryChips ? `<div class="home-category-chips">${categoryChips}</div>` : ""}
+            <a class="home-subject-link" href="#practice">科目Aの演習を始める →</a>
+          </article>
+          <article class="card home-subject-card">
+            <span class="home-subject-badge">${esc(subjectBBadge)}</span>
+            <h2>科目B（ケース演習）</h2>
+            <p class="muted">IPA公式サンプルを含む無料体験ケース${bFreeCases}問から登録なしですぐ始められ、実践ケース演習まで段階的に取り組めます。</p>
+            <ul class="home-subject-points">
+              <li>資料タブや表ジャンプで本文と設問を素早く往復</li>
+              <li>目安時間タイマー・テキストマーカー・メモ欄を搭載</li>
+              <li>全${bTotalCases}ケース（公開無料${bFreeCases}ケース）を用意</li>
+            </ul>
+            <a class="home-subject-link" href="#b-practice">科目Bの演習ページへ進む →</a>
+          </article>
+        </div>
+      </section>
+      <div class="home-lower-grid">
+        <section class="exam-info">
+          <h2>2027年度開始予定の新しい試験に向けて</h2>
+          <p>データマネジメント試験（仮称）の科目A・科目Bを学ぶアプリです。IPA公表のシラバス案を参考にした非公式の学習支援です。</p>
+          <p class="small">名称・実施予定は変更される場合があります。</p>
+          <a target="_blank" rel="noopener noreferrer" href="https://www.ipa.go.jp/shiken/syllabus/henkou/2026/20260630.html">IPA公式：試験概要・シラバス案 ↗</a><br>
+          <a target="_blank" rel="noopener noreferrer" href="https://www.ipa.go.jp/shiken/syllabus/henkou/2026/20260622.html">IPA公式：サンプル問題 ↗</a>
+        </section>
+        <section id="login-section" class="home-auth-section" tabindex="-1" aria-label="ログイン・新規登録">
+          <section class="card auth-card">
+            <h2>${title}</h2>
+            ${authMode !== "password" ? `<div class="auth-mode-tabs">${authModeTab("ログイン", "login")}${authModeTab("新規登録", "register")}${authModeTab("パスワードを忘れた方", "reset")}</div>` : ""}
+            <p class="muted">${authMode === "register" ? "メールアドレスだけで登録できます。ログイン用パスワードをメールでお送りします。確認リンクの操作は不要です。" : session ? "ログインしています。演習を始められます。" : "回答履歴の保存・苦手問題の復習にはログイン（無料）をご利用ください。"}</p>
+            <form id="auth-form">${authMode !== "password" ? '<label>メールアドレス<input name="email" type="email" autocomplete="email" required placeholder="you@example.com"></label>' : ""}${authMode === "login" || authMode === "password" ? '<label>パスワード<input name="password" type="password" minlength="8" autocomplete="' + (authMode === "login" ? "current-password" : "new-password") + '" required placeholder="8文字以上"></label>' : ""}<button class="secondary auth-submit" ${!configured ? "disabled" : ""}>${authMode === "login" ? "ログイン" : authMode === "register" ? "登録してパスワードを受け取る" : authMode === "reset" ? "再設定リンクを送る" : "パスワードを変更"}</button></form>
+            <p role="status">${esc(authMessage)}</p>
+          </section>
+        </section>
+      </div>
+    </div>`,
   );
+  if (options.focusAuth) {
+    requestAnimationFrame(() => focusAuthSection(true));
+  }
   document
     .querySelector("#auth-form")
     ?.addEventListener("submit", async (e) => {
@@ -321,7 +469,7 @@ function practice() {
     return;
   }
   render(
-    `<div class="section-heading"><div><h1>今日の学習を始めましょう。</h1><p class="muted">分野を選んで、自分のペースで取り組めます。</p></div></div><div class="b-setup-tabs b-history-subject-tabs" role="tablist" aria-label="出題の科目切替"><button type="button" role="tab" class="b-setup-tab active" data-practice-subject="a" aria-selected="true">科目A</button><button type="button" role="tab" class="b-setup-tab" data-practice-subject="b" aria-selected="false">科目B</button></div><form id="practice-form" class="card setup"><div class="setup-heading"><h2>出題条件</h2><span class="small muted">公開問題 ${questions.length}問</span></div><fieldset class="practice-origins"><legend>問題の種類</legend>${questionOrigins.map(([origin, label]) => `<label class="check"><input type="checkbox" name="origin" value="${origin}" ${selectedOrigins.includes(origin) ? "checked" : ""}>${label}</label>`).join("")}</fieldset><div class="categories">${categoryOptions()}<div class="category-controls"><div class="settings"><label class="count-setting">出題数<select name="count">${[10, 15, 20, 25, 30, 0].map((n) => `<option value="${n}" ${count === n ? "selected" : ""}>${n || "全部"}</option>`).join("")}</select></label><label class="check"><input name="randomOrder" type="checkbox" ${randomOrder ? "checked" : ""}>ランダムに出題</label><label class="check"><input name="shuffle" type="checkbox" ${shuffle ? "checked" : ""}>選択肢を並べ替える</label><label class="check"><input name="wrong" type="checkbox" ${wrong ? "checked" : ""} ${!session ? "disabled" : ""}>最後の回答が不正解の問題だけ</label></div><div class="category-actions"><button type="button" class="secondary" data-category-selection="all">全選択</button><button type="button" class="secondary" data-category-selection="none">全解除</button></div></div></div><section class="setup-guidance muted likelihood-guide" aria-labelledby="likelihood-guide-title"><p><strong id="likelihood-guide-title">AIの出題予想</strong>　IPAの科目Aシラバス案と公式サンプル問題をもとに、科目Aとの関連度を5段階で評価しています。</p>
+    `<div class="section-heading"><div><h1>今日の学習を始めましょう。</h1><p class="muted">分野を選んで、自分のペースで取り組めます。</p></div></div><div class="b-setup-tabs b-history-subject-tabs" role="tablist" aria-label="出題の科目切替"><button type="button" role="tab" class="b-setup-tab active" data-practice-subject="a" aria-selected="true">科目A</button><button type="button" role="tab" class="b-setup-tab" data-practice-subject="b" aria-selected="false">科目B</button></div><form id="practice-form" class="card setup"><div class="setup-heading"><h2>出題条件</h2><span class="small muted">公開問題 ${questions.length}問</span></div><fieldset class="practice-origins"><legend>問題の種類</legend>${questionOrigins.map(([origin, label]) => `<label class="check"><input type="checkbox" name="origin" value="${origin}" ${selectedOrigins.includes(origin) ? "checked" : ""}>${label}</label>`).join("")}</fieldset><div class="setup-group"><div class="setup-group-header"><h3>分野</h3><div class="category-actions"><button type="button" class="secondary" data-category-selection="all">全選択</button><button type="button" class="secondary" data-category-selection="none">全解除</button></div></div><div class="categories">${categoryOptions()}</div></div><div class="setup-group setup-options-group"><h3>出題設定</h3><div class="settings"><label class="count-setting">出題数<select name="count">${[10, 15, 20, 25, 30, 0].map((n) => `<option value="${n}" ${count === n ? "selected" : ""}>${n || "全部"}</option>`).join("")}</select></label><label class="check"><input name="randomOrder" type="checkbox" ${randomOrder ? "checked" : ""}>ランダムに出題</label><label class="check"><input name="shuffle" type="checkbox" ${shuffle ? "checked" : ""}>選択肢を並べ替える</label><label class="check${!session ? " is-disabled" : ""}"><input name="wrong" type="checkbox" ${wrong ? "checked" : ""} ${!session ? "disabled" : ""}><span>最後の回答が不正解の問題だけ${!session ? '<span class="disabled-reason">（ログインと回答履歴が必要）</span>' : ""}</span></label></div></div><section class="setup-guidance muted likelihood-guide" aria-labelledby="likelihood-guide-title"><p><strong id="likelihood-guide-title">AIの出題予想</strong>　IPAの科目Aシラバス案と公式サンプル問題をもとに、科目Aとの関連度を5段階で評価しています。</p>
     <details>
       <summary>5段階の意味を見る</summary>
       <dl>
@@ -413,11 +561,11 @@ async function start() {
         selectedOrigins.includes(q.origin) &&
         includesCategory(q.category_id, selectedCategories, categories),
       );
-      const candidates = (
-        randomOrder
-          ? shuffled(filtered)
-          : [...filtered].sort((a, b) => a.id.localeCompare(b.id))
-      ).slice(0, count || undefined);
+      const candidates = randomOrder
+        ? balancedShuffledQuestions(filtered, categories, count)
+        : [...filtered]
+            .sort((a, b) => a.id.localeCompare(b.id))
+            .slice(0, count || undefined);
       if (!candidates.length)
         throw new Error("条件に合う問題がありません。分類を変更してください。");
       exercise = {
@@ -449,6 +597,7 @@ async function start() {
     index = 0;
     revealed = null;
     pending = null;
+    resetExerciseTimer(true);
     notice =
       exercise.available < count
         ? `指定は${count}問ですが、条件に合う問題は${exercise.available}問です。全${exercise.available}問を出題します。`
@@ -540,12 +689,74 @@ function questionBodyMarkup(q: Question, className: string, imageOnly: boolean) 
   return `<p class="${className}${imageOnly ? " question-transcript" : ""}">${renderQuestionBodyMarkdown(q.body)}</p>`;
 }
 
+function renderCompleted(ex: Exercise, elapsedSeconds: number | null) {
+  const summary = summarizeExerciseResult(ex, categories);
+  const accuracyText =
+    summary.answeredCount > 0 ? `${summary.accuracyPercent}%` : "—";
+  const scoreText =
+    summary.answeredCount === summary.totalCount
+      ? `${summary.correctCount}問正解 ／ ${summary.totalCount}問`
+      : `${summary.correctCount}問正解 ／ 解答${summary.answeredCount}問（全${summary.totalCount}問中）`;
+  const elapsedText =
+    elapsedSeconds != null ? formatDurationJapanese(elapsedSeconds) : null;
+  const categoryRows = summary.byCategory
+    .map((c) => {
+      const answeredHint =
+        c.answered < c.total
+          ? ` <span class="muted small">（解答${c.answered}問）</span>`
+          : "";
+      return `<li><span class="completed-category-name">${esc(c.categoryName)}</span><span class="completed-category-score">${c.correct} / ${c.total}問${answeredHint}</span></li>`;
+    })
+    .join("");
+  const wrongRows = summary.wrongItems
+    .map(
+      (w) => `<li class="completed-wrong-item">
+        <div class="completed-wrong-head">
+          <span class="completed-wrong-num">問 ${w.itemIndex + 1}</span>
+          <span class="muted small">${esc(w.categoryName)}</span>
+        </div>
+        <p class="completed-wrong-body">${esc(w.bodyExcerpt)}</p>
+        <dl class="completed-wrong-answers">
+          <div><dt>自分の解答</dt><dd class="is-wrong"><span class="completed-choice-label">${esc(w.selectedLabel)}</span>${esc(w.selectedBody)}</dd></div>
+          <div><dt>正解</dt><dd class="is-correct"><span class="completed-choice-label">${esc(w.correctLabel)}</span>${esc(w.correctBody)}</dd></div>
+        </dl>
+      </li>`,
+    )
+    .join("");
+  const wrongSection =
+    summary.wrongItems.length > 0
+      ? `<div class="completed-section"><h2>間違えた問題一覧（${summary.wrongItems.length}問）</h2><ul class="completed-wrong-list">${wrongRows}</ul></div>`
+      : `<div class="completed-section"><p class="muted">${summary.answeredCount > 0 ? "間違えた問題はありません。" : "解答した問題がありません。"}</p></div>`;
+  render(
+    `<section class="card completed">
+      <div class="completed-header">
+        <span class="eyebrow">WELL DONE</span>
+        <h1>演習が完了しました。</h1>
+        <div class="completed-stats">
+          <div class="completed-stat"><span class="muted small">正答率</span><strong class="completed-accuracy">${esc(accuracyText)}</strong></div>
+          <div class="completed-stat"><span class="muted small">正答数</span><strong class="completed-score">${esc(scoreText)}</strong></div>
+          ${elapsedText ? `<div class="completed-stat"><span class="muted small">所要時間</span><strong class="completed-duration">${esc(elapsedText)}</strong></div>` : ""}
+        </div>
+      </div>
+      ${categoryRows ? `<div class="completed-section"><h2>分野別の正答数／出題数</h2><ul class="completed-category-list">${categoryRows}</ul></div>` : ""}
+      ${wrongSection}
+      <div class="completed-actions">
+        ${summary.wrongItems.length > 0 ? button(`間違えた問題だけをもう一度解く（${summary.wrongItems.length}問）`, "retry-wrong") : ""}
+        ${button("新しい演習へ", "finish", summary.wrongItems.length > 0)}
+        ${session ? '<a href="#history">履歴を確認する →</a>' : ""}
+      </div>
+    </section>`,
+  );
+}
+
 function showQuestion() {
+  if (!exercise) {
+    practice();
+    return;
+  }
   const item = current();
   if (!item) {
-    render(
-      `<section class="card completed"><span class="eyebrow">WELL DONE</span><h1>演習が完了しました。</h1><p>${exercise?.items.filter((i) => i.answer?.correct).length ?? 0}問正解 ／ ${exercise?.items.length ?? 0}問</p>${button("新しい演習へ", "finish")}${session ? '<a href="#history">履歴を確認する →</a>' : ""}</section>`,
-    );
+    renderCompleted(exercise, finalizeExerciseElapsed());
     return;
   }
   const q = item.question,
@@ -560,6 +771,7 @@ function showQuestion() {
     : answer ? (answer.correct ? "正解です" : "不正解です") : "正解・解説";
   const publicId = q.public_id ?? questions.find(({ id }) => id === q.id)?.public_id;
   const canEdit = Boolean(session && admin);
+  const showPublicId = Boolean(publicId && (canEdit || new URLSearchParams(location.search).get("debug") === "1"));
   const assessment = questionLikelihood[q.id];
   const categoryPath: Category[] = [];
   const seenCategories = new Set<string>();
@@ -597,12 +809,15 @@ function showQuestion() {
   const difficultyDetail = difficultyText
     ? `<strong>${esc(difficultyText)}</strong>${q.difficulty_reason ? `｜${esc(q.difficulty_reason)}` : ""}`
     : "未評価";
+  const isLast = index === exercise!.items.length - 1;
+  const showPrimaryFinish = Boolean((answer || revealed) && isLast);
+  const isGuestOrLocal = !session || Boolean(exercise!.localOnly);
   render(
     `<section class="card question">
       <div class="question-meta"><p class="question-breadcrumb" role="navigation" aria-label="出題条件"><a href="#practice" data-action="conditions">出題条件</a> <span class="breadcrumb-separator">»</span> <span>${esc(formatExerciseConditions(exercise!))}</span></p></div>
       <div class="question-title-row">
         <h1 class="question-source">${esc(source || q.title)}</h1>
-        ${publicId || canEdit ? `<div class="question-title-aside">${publicId ? `<p class="question-public-id"><code>${esc(publicId)}</code></p>` : ""}${canEdit ? '<button type="button" class="question-edit-control" data-edit-exercise="body">問題を編集</button>' : ""}</div>` : ""}
+        ${showPublicId || canEdit ? `<div class="question-title-aside">${showPublicId ? `<p class="question-public-id"><code>${esc(publicId)}</code></p>` : ""}${canEdit ? '<button type="button" class="question-edit-control" data-edit-exercise="body">問題を編集</button>' : ""}</div>` : ""}
       </div>
       <div class="question-heading"><h2 class="question-number">問 ${index + 1} <span>／ ${exercise!.items.length}問</span></h2>${historyIcons}
         <div class="question-heading-tools">
@@ -631,7 +846,7 @@ function showQuestion() {
       resultVisible && (explanation || choiceExplanations || canEdit)
         ? `<section class="explanation${resultClass}"><div class="question-edit-heading"><h2>${resultHeading} · 正解：${labels[choiceOrder.indexOf(correct!)]}</h2>${canEdit ? '<button type="button" class="question-edit-control" data-edit-exercise="explanation">解説を編集</button>' : ""}</div>${categoryPath.length ? `<p class="small muted">分類：${categoryPath.map(({ name }) => esc(name)).join(" » ")}</p>` : ""}${explanation ? `<div class="explanation-body">${formatExplanation(explanation)}</div>` : ""}${choiceExplanations ? `<h3 class="choice-explanations-title">選択肢ごとの解説</h3><ul class="choice-explanations">${choiceExplanations}</ul>` : ""}${reconstructionNote ? `<p class="small muted">${esc(reconstructionNote[1])}</p>` : ""}${answer && !session ? '<p class="small">ゲストの回答は保存していません</p>' : ""}</section>`
         : ""
-    }${session && q.origin === "ai_original" && explanation ? `<div class="rating" data-rating-question="${esc(q.id)}"><span id="rating-label">このAI問題を評価</span><div class="rating-stars" role="group" aria-labelledby="rating-label">${[1, 2, 3, 4, 5].map((n) => `<button type="button" class="rating-star" data-rating="${n}" aria-label="${n}点" aria-pressed="false">☆</button>`).join("")}</div><span class="small" id="rating-status" role="status" aria-live="polite"></span></div>` : ""}<div class="actions question-actions">${!answer && !revealed ? button("先に正答・解説を見る", "reveal", true) : ""}${answer || revealed ? `<a href="#practice" data-action="next">${index === exercise!.items.length - 1 ? "演習を終了" : "次の問題へ"}</a>` : ""}<div class="question-exit-actions">${button(session ? "中断して保存" : "演習を終了", "suspend", true)}</div></div>${canEdit ? '<dialog id="exercise-editor" aria-labelledby="exercise-editor-title"><div class="question-edit-heading"><h2 id="exercise-editor-title">出題内容を編集</h2><button type="button" class="secondary" data-close-exercise-editor>閉じる</button></div><div class="exercise-editor-content"></div></dialog>' : ""}</section>`,
+    }${session && q.origin === "ai_original" && explanation ? `<div class="rating" data-rating-question="${esc(q.id)}"><span id="rating-label">このAI問題を評価</span><div class="rating-stars" role="group" aria-labelledby="rating-label">${[1, 2, 3, 4, 5].map((n) => `<button type="button" class="rating-star" data-rating="${n}" aria-label="${n}点" aria-pressed="false">☆</button>`).join("")}</div><span class="small" id="rating-status" role="status" aria-live="polite"></span></div>` : ""}<div class="actions question-actions">${!answer && !revealed ? button("先に正答・解説を見る", "reveal", true) : ""}${answer || revealed ? `<a href="#practice" data-action="next">${isLast ? "演習を終了" : "次の問題へ"}</a>` : ""}${!isGuestOrLocal ? `<div class="question-exit-actions">${button("中断して保存", "suspend", true)}</div>` : !showPrimaryFinish ? `<div class="question-exit-actions">${button("演習を終了", "end-exercise", true)}</div>` : ""}</div>${canEdit ? '<dialog id="exercise-editor" aria-labelledby="exercise-editor-title"><div class="question-edit-heading"><h2 id="exercise-editor-title">出題内容を編集</h2><button type="button" class="secondary" data-close-exercise-editor>閉じる</button></div><div class="exercise-editor-content"></div></dialog>' : ""}</section>`,
   );
   const questionPanel = document.querySelector<HTMLElement>(".question")!;
   bindQuestionUnderlines(questionPanel, item);
@@ -737,7 +952,7 @@ async function submit(selected: number) {
   loading.setAttribute("aria-label", "回答を処理中");
   questionPanel?.append(loading);
   try {
-    if (session)
+    if (session && !exercise?.localOnly)
       item.answer = await request<NonNullable<ExerciseItem["answer"]>>(
         "submit_answer",
         { item_id: item.id, selected_choice: selected },
@@ -1923,6 +2138,7 @@ async function route() {
     } else if (path === "history") await history();
     else if (path === "admin") await adminView();
     else if (path === "account") await account();
+    else if (path === "login") login({ focusAuth: true });
     else login();
   });
 }
@@ -1934,7 +2150,9 @@ function bind() {
           if (b instanceof HTMLAnchorElement) event.preventDefault();
           if (busy && pending && b.closest(".question")) return;
           const action = b.dataset.action!;
-          if (action.startsWith("mode-")) {
+          if (action === "scroll-login") {
+            focusAuthSection(true);
+          } else if (action.startsWith("mode-")) {
             authMode = action.slice(5);
             authMessage = "";
             login();
@@ -1948,6 +2166,7 @@ function bind() {
               if (index < 0) index = exercise.items.length;
               revealed = null;
               pending = null;
+              resetExerciseTimer(index < exercise.items.length);
               showQuestion();
             }
           } else if (action === "reveal") {
@@ -1966,10 +2185,48 @@ function bind() {
             index++;
             revealed = null;
             showQuestion();
+            scrollToQuestionTopOnMobile();
+          } else if (action === "end-exercise") {
+            if (pending)
+              throw new Error("回答の保存を完了してから進んでください。");
+            if (!exercise) return;
+            finalizeExerciseElapsed();
+            index = exercise.items.length;
+            revealed = null;
+            showQuestion();
+            scrollToQuestionTopOnMobile();
+          } else if (action === "retry-wrong") {
+            if (!exercise) return;
+            const wrongQuestions = exercise.items
+              .filter((i) => i.answer && !i.answer.correct)
+              .map((i) => i.question);
+            if (!wrongQuestions.length) return;
+            exercise = {
+              id: crypto.randomUUID(),
+              requested: wrongQuestions.length,
+              available: wrongQuestions.length,
+              localOnly: true,
+              items: wrongQuestions.map((q, i) => ({
+                id: crypto.randomUUID(),
+                sequence: i,
+                question: q,
+                choice_order: shuffle
+                  ? shuffled(q.choices.map((c) => c.id))
+                  : q.choices.map((c) => c.id),
+              })),
+            };
+            index = 0;
+            revealed = null;
+            pending = null;
+            resetExerciseTimer(true);
+            notice = `間違えた${wrongQuestions.length}問をもう一度出題します。`;
+            showQuestion();
+            scrollToQuestionTopOnMobile();
           } else if (action === "finish") {
             exercise = null;
             revealed = null;
             pending = null;
+            resetExerciseTimer(false);
             practice();
           } else if (action === "suspend") {
             if (
@@ -1980,6 +2237,7 @@ function bind() {
             exercise = null;
             revealed = null;
             pending = null;
+            resetExerciseTimer(false);
             notice = session ? "中断しました。演習画面から再開できます。" : "";
             practice();
           } else if (action === "conditions") {
@@ -2067,10 +2325,122 @@ async function syncUser() {
     }
   }
 }
+function startupLoadingCopy(): {
+  title: string;
+  sub: string;
+  variant: "home" | "panel";
+} {
+  const path = location.hash.slice(1).split("?")[0];
+  if (path === "practice") {
+    return {
+      title: "問題を読み込んでいます…",
+      sub: "科目Aの分野と公開問題を取得しています",
+      variant: "panel",
+    };
+  }
+  if (path === "b-practice") {
+    return {
+      title: "科目Bのケースを読み込んでいます…",
+      sub: "演習ケースと資料データを取得しています",
+      variant: "panel",
+    };
+  }
+  if (path === "history") {
+    return {
+      title: "学習履歴を読み込んでいます…",
+      sub: "これまでの回答記録を取得しています",
+      variant: "panel",
+    };
+  }
+  if (path === "account") {
+    return {
+      title: "マイページを読み込んでいます…",
+      sub: "アカウント情報を確認しています",
+      variant: "panel",
+    };
+  }
+  if (path === "admin") {
+    return {
+      title: "管理画面を読み込んでいます…",
+      sub: "問題一覧と設定を取得しています",
+      variant: "panel",
+    };
+  }
+  return {
+    title: "学習の準備をしています…",
+    sub: "公開問題と科目情報を取得しています",
+    variant: "home",
+  };
+}
+function startupLoadingMarkup(): string {
+  const copy = startupLoadingCopy();
+  const skeleton =
+    copy.variant === "home"
+      ? `<div class="startup-skeleton" aria-hidden="true">
+          <div class="startup-skeleton-hero">
+            <span class="skeleton-bar skeleton-eyebrow"></span>
+            <span class="skeleton-bar skeleton-title"></span>
+            <span class="skeleton-bar skeleton-title short"></span>
+            <span class="skeleton-bar skeleton-lead"></span>
+            <span class="skeleton-bar skeleton-lead short"></span>
+            <div class="startup-skeleton-actions">
+              <span class="skeleton-bar skeleton-btn"></span>
+              <span class="skeleton-bar skeleton-btn secondary"></span>
+            </div>
+          </div>
+          <div class="startup-skeleton-grid">
+            <div class="card startup-skeleton-card">
+              <span class="skeleton-bar skeleton-badge"></span>
+              <span class="skeleton-bar skeleton-card-title"></span>
+              <span class="skeleton-bar skeleton-line"></span>
+              <span class="skeleton-bar skeleton-line short"></span>
+            </div>
+            <div class="card startup-skeleton-card">
+              <span class="skeleton-bar skeleton-badge"></span>
+              <span class="skeleton-bar skeleton-card-title"></span>
+              <span class="skeleton-bar skeleton-line"></span>
+              <span class="skeleton-bar skeleton-line short"></span>
+            </div>
+          </div>
+          <div class="startup-skeleton-lower">
+            <div class="card startup-skeleton-lower-card">
+              <span class="skeleton-bar skeleton-card-title"></span>
+              <span class="skeleton-bar skeleton-line"></span>
+              <span class="skeleton-bar skeleton-line short"></span>
+            </div>
+            <div class="card startup-skeleton-lower-card">
+              <span class="skeleton-bar skeleton-card-title"></span>
+              <span class="skeleton-bar skeleton-line"></span>
+              <span class="skeleton-bar skeleton-line short"></span>
+            </div>
+          </div>
+        </div>`
+      : `<div class="startup-skeleton startup-skeleton-panel" aria-hidden="true">
+          <div class="startup-skeleton-hero">
+            <span class="skeleton-bar skeleton-title short"></span>
+            <span class="skeleton-bar skeleton-lead short"></span>
+          </div>
+          <div class="card startup-skeleton-card startup-skeleton-panel-card">
+            <span class="skeleton-bar skeleton-badge"></span>
+            <span class="skeleton-bar skeleton-line"></span>
+            <span class="skeleton-bar skeleton-line"></span>
+            <span class="skeleton-bar skeleton-line short"></span>
+          </div>
+        </div>`;
+  return `<div class="startup-shell">
+    ${skeleton}
+    <section class="card startup-status-card">
+      <div class="startup-status" role="status" aria-live="polite">
+        <div class="startup-loading" aria-hidden="true"></div>
+        <p class="startup-status-text">${esc(copy.title)}</p>
+        <p class="startup-status-sub muted">${esc(copy.sub)}</p>
+      </div>
+    </section>
+  </div>`;
+}
 async function init() {
-  render(
-    '<section class="card" role="status"><h1>学習の準備をしています…</h1><div class="startup-loading" aria-hidden="true"></div></section>',
-  );
+  const loadingStartedAt = performance.now();
+  render(startupLoadingMarkup());
   try {
     const configRes = await fetch("/api/config", { cache: "no-store" });
     const config = await readJson<{
@@ -2103,10 +2473,15 @@ async function init() {
           admin = false;
           exercise = null;
           pending = null;
+          resetExerciseTimer(false);
         }
       });
     }
     await load();
+    const remainingMs = 300 - (performance.now() - loadingStartedAt);
+    if (remainingMs > 0) {
+      await new Promise<void>((resolve) => window.setTimeout(resolve, remainingMs));
+    }
     startup = "ready";
     await route();
   } catch (error) {

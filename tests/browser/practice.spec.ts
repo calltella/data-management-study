@@ -21,16 +21,19 @@ test("起動中はサンプルモードの帯を隠して画面中央にスピ�
   await page.goto("/", { waitUntil: "domcontentloaded" });
   const loading = page.locator(".startup-loading");
   try {
-    await expect(page.getByRole("heading", { name: "学習の準備をしています…" })).toBeVisible();
+    await expect(page.locator("main")).toHaveAttribute("aria-busy", "true");
+    await expect(page.getByRole("status")).toContainText("学習の準備をしています…");
+    await expect(page.getByRole("heading", { name: "学習の準備をしています…" })).toHaveCount(0);
     await expect(page.locator(".banner")).toHaveCount(0);
-    await expect(loading).toHaveCSS("position", "fixed");
-    await expect(loading).toHaveCSS("place-items", "center");
+    await expect(loading).toHaveAttribute("aria-hidden", "true");
+    await expect(loading).toHaveCSS("position", "static");
     const animation = await loading.evaluate((element) => getComputedStyle(element, "::before").animationName);
     expect(animation).toBe("answer-loading-spin");
   } finally {
     config.resolve();
   }
   await expect(page.getByRole("heading", { name: "おかえりなさい" })).toBeVisible();
+  await expect(page.locator("main")).not.toHaveAttribute("aria-busy");
   await expect(loading).toHaveCount(0);
   await expect(page.locator(".banner")).toContainText("サンプルモード");
 });
