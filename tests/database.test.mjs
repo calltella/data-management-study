@@ -369,5 +369,29 @@ test("RLS、重複回答、最新順序、リセット、削除後のJWTを検�
   const single = (await select("select public.dm_start_single_question($1) as data", [oldestId]))[0].data;
   assert.equal(single.items.length, 1);
   assert.equal(single.items[0].question.id, oldestId);
+
+  // 管理者向け単一問題取得RPC (dm_admin_question)
+  await db.exec("reset role");
+  await db.exec(`
+    alter table study.questions
+      add column if not exists created_at timestamptz not null default now(),
+      add column if not exists updated_at timestamptz not null default now();
+  `);
+  await db.exec(await readFile("database/question-reviews.sql", "utf8"));
+  await db.exec(await readFile("database/admin-single-question.sql", "utf8"));
+  await as(user1);
+  await assert.rejects(
+    () => select("select public.dm_admin_question($1) as data", ["DMQ-0212"]),
+    /管理者権限/,
+  );
+  await as(admin);
+  const refreshedAdmin = (await select("select public.dm_admin_question($1) as data", ["DMQ-0212"]))[0].data;
+  const listedAdmin = (await adminList()).find(({ id }) => id === "DMQ-0212");
+  assert.deepEqual(refreshedAdmin, listedAdmin);
+  assert.equal(refreshedAdmin.review.status, "unreviewed");
+  await assert.rejects(
+    () => select("select public.dm_admin_question($1) as data", ["DMQ-9999"]),
+    /問題が見つかりません/,
+  );
   await db.close();
 });

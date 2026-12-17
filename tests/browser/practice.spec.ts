@@ -32,7 +32,7 @@ test("起動中はサンプルモードの帯を隠して画面中央にスピ�
   } finally {
     config.resolve();
   }
-  await expect(page.getByRole("heading", { name: "おかえりなさい" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /毎日の一問が/ })).toBeVisible();
   await expect(page.locator("main")).not.toHaveAttribute("aria-busy");
   await expect(loading).toHaveCount(0);
   await expect(page.locator(".banner")).toContainText("サンプルモード");
@@ -43,11 +43,9 @@ test("ログイン案内・ゲスト回答・正答を先に見る・変更禁�
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto("/");
   await expect(
-    page.getByRole("heading", { name: "おかえりなさい" }),
-  ).toBeVisible();
-  await expect(
     page.getByRole("heading", { name: "2027年度開始予定の新しい試験に向けて" }),
   ).toBeVisible();
+  await expect(page.locator("#auth-form")).toHaveCount(0);
   await page.getByRole("link", { name: "ログインせずに始める" }).click();
   await page.getByRole("combobox", { name: "出題数" }).selectOption("0");
   await page.locator('input[name="category"][value="data"]').uncheck();

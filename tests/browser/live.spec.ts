@@ -3,7 +3,11 @@ import { questionLikelihood } from "../../src/client/question-likelihood";
 test("実Worker接続・ログイン画面と実APIのサンプル演習", async ({ page }) => {
   await page.goto("/");
   await expect(
-    page.getByRole("heading", { name: "おかえりなさい" }),
+    page.getByRole("heading", { name: "2027年度開始予定の新しい試験に向けて" }),
+  ).toBeVisible();
+  await page.goto("/#login");
+  await expect(
+    page.getByRole("heading", { name: "ログイン" }),
   ).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Googleでログイン" }),

@@ -966,10 +966,19 @@ function renderExerciseView(
         sum + Object.values(it.answers).filter((a) => a.correct).length,
       0,
     );
-    const accuracyText =
-      totalQuestions > 0
-        ? `${Math.round((correctCount / totalQuestions) * 100)}%`
-        : "—";
+    const accuracyPercent =
+      totalQuestions > 0 ? Math.round((correctCount / totalQuestions) * 100) : 0;
+    const accuracyText = totalQuestions > 0 ? `${accuracyPercent}%` : "—";
+    const completedComment =
+      totalQuestions === 0
+        ? "ケース演習が完了しました。次のケースにも取り組んでみましょう。"
+        : accuracyPercent === 100
+          ? "全問正解です。業務シナリオの読み取りが安定しています。"
+          : accuracyPercent >= 80
+            ? "高い正答率です。設問ごとの解説も確認して理解を仕上げましょう。"
+            : accuracyPercent >= 60
+              ? "要点は押さえられています。迷った設問は資料の見直しポイントを確認しましょう。"
+              : "資料と設問の結び付けを復習すると正答率が伸びます。科目Aの関連知識とあわせて確認しましょう。";
     const totalElapsedSeconds = ex.show_timer
       ? ex.items.reduce((sum, it) => {
           if (typeof it.elapsed_seconds === "number") return sum + it.elapsed_seconds;
@@ -990,15 +999,15 @@ function renderExerciseView(
     ctx.render(`
       <section class="card completed">
         <div class="completed-header">
-          <span class="eyebrow">WELL DONE</span>
           <h1>科目B 演習が完了しました。</h1>
+          <p class="completed-comment">${esc(completedComment)}</p>
           <div class="completed-stats">
             <div class="completed-stat"><span class="muted small">正答率</span><strong class="completed-accuracy">${esc(accuracyText)}</strong></div>
             <div class="completed-stat"><span class="muted small">正答数</span><strong class="completed-score">${correctCount}問正解 ／ ${totalQuestions}問</strong></div>
             ${elapsedText ? `<div class="completed-stat"><span class="muted small">所要時間</span><strong class="completed-duration">${esc(elapsedText)}</strong></div>` : ""}
           </div>
         </div>
-        <div class="setup-actions" style="justify-content:center;">
+        <div class="completed-actions">
           <button type="button" data-b-finish>科目Bの出題条件へ戻る</button>
         </div>
       </section>

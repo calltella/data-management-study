@@ -29,6 +29,7 @@ const allowed = new Set([
   "rate_question",
   "reset_history",
   "admin_questions",
+  "admin_question",
   "admin_save_question",
   "admin_save_question_review",
   "admin_question_difficulty",

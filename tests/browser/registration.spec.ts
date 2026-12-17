@@ -10,7 +10,7 @@ test("新規登録はメールだけ送信し、ログインにはパスワー�
       json: { ok: true, message: "登録が完了しました。" },
     });
   });
-  await page.goto("/");
+  await page.goto("/#login");
   await page.getByRole("button", { name: "新規登録", exact: true }).click();
   await expect(page.getByLabel("パスワード", { exact: true })).toHaveCount(0);
   await expect(
