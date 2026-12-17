@@ -3981,3 +3981,96 @@ mark.b-highlight {
     white-space: nowrap;
   }
 }
+
+/* ===== 画像読み込み中のLazyLoad・シマープレースホルダー ===== */
+.image-frame {
+  position: relative;
+  display: block;
+  width: 100%;
+}
+
+.image-frame.is-loading {
+  min-height: 160px;
+}
+
+.image-frame.is-loading img,
+.image-frame img:not([src]),
+.image-frame img[src=""],
+.image-frame.is-error img,
+.image-frame img[hidden],
+#asset-preview img[hidden] {
+  position: absolute;
+  inset: 0;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+  border: 0;
+}
+
+.image-frame.is-error img,
+.image-frame img[hidden],
+#asset-preview img[hidden] {
+  display: none;
+}
+
+.image-frame.is-loaded img {
+  opacity: 1;
+  transition: opacity 180ms ease;
+}
+
+.image-placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 160px;
+  padding: 20px 16px;
+  border: 1px solid #d7e2ec;
+  border-radius: 6px;
+  background: linear-gradient(90deg, #e6ecf2 25%, #f1f5f9 50%, #e6ecf2 75%);
+  background-size: 200% 100%;
+  animation: startup-shimmer 1.4s ease-in-out infinite;
+  color: #42576b;
+  font-size: 13px;
+  text-align: center;
+}
+
+.image-placeholder-spinner {
+  width: 22px;
+  height: 22px;
+  border: 2.5px solid #d7e2ec;
+  border-top-color: #1b4d89;
+  border-radius: 50%;
+  animation: answer-loading-spin 700ms linear infinite;
+}
+
+.image-placeholder-text {
+  font-weight: 500;
+}
+
+.image-frame.is-loaded .image-placeholder,
+.image-frame.is-error .image-placeholder {
+  display: none;
+}
+
+.image-error-message {
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid #fca5a5;
+  border-radius: 6px;
+  background: #fef2f2;
+  color: #991b1b;
+  font-size: 13px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .image-placeholder,
+  .image-placeholder-spinner {
+    animation: none;
+  }
+  .image-frame.is-loaded img {
+    transition: none;
+  }
+}

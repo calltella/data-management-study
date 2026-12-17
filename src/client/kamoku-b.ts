@@ -16,7 +16,7 @@ import {
   type BSubmitAnswerResponse,
 } from "../model-b.ts";
 import { bCategories, bPlannedPaidSummary, bSampleCases } from "../kamoku-b-samples.ts";
-import { renderExplanationMarkdown, renderQuestionBodyMarkdown } from "./markdown.ts";
+import { imageFrameHtml, renderExplanationMarkdown, renderQuestionBodyMarkdown } from "./markdown.ts";
 import { bindWhiteboard, whiteboardToggle } from "./whiteboard.ts";
 
 export interface KamokuBContext {
@@ -246,7 +246,7 @@ function renderScenarioBlock(block: BScenarioBlock): string {
   }
   return `<section class="b-block b-block-image" id="b-ref-${esc(block.id)}" data-b-block="${esc(block.id)}">
     <div class="b-table-caption"><span>${esc(block.title)}</span></div>
-    <figure class="question-figure"><img class="question-image" src="/api/images/${esc(block.asset_key)}" alt="${esc(block.alt)}"></figure>
+    <figure class="question-figure">${imageFrameHtml(`<img class="question-image" src="/api/images/${esc(block.asset_key)}" alt="${esc(block.alt)}" loading="lazy" decoding="async">`)}</figure>
   </section>`;
 }
 

@@ -23,7 +23,7 @@ import { bindQuestionUnderlines, underlineToggle, underlineApply } from "./quest
 import { bindWhiteboard, whiteboardToggle } from "./whiteboard.ts";
 import { supplementalChoiceExplanations } from "./choice-explanations.ts";
 import { likelihoodLabels, questionLikelihood } from "./question-likelihood.ts";
-import { renderExplanationMarkdown, renderQuestionBodyMarkdown } from "./markdown.ts";
+import { imageFrameHtml, renderExplanationMarkdown, renderQuestionBodyMarkdown } from "./markdown.ts";
 import {
   buildKamokuBHistoryMarkup,
   cleanupKamokuB,
@@ -699,7 +699,7 @@ function choiceExplanationRows(
         ${id === correct ? '<strong class="choice-explanation-result">正解</strong>' : ""}</div>
         <div class="choice-explanation-detail">${formatExplanation(detail)}</div>
         ${diagramUrl ? `<figure class="choice-explanation-figure">
-          <img data-diagram-url="${esc(diagramUrl)}" hidden alt="${esc(choice.body + "の解説図")}">
+          ${imageFrameHtml(`<img data-diagram-url="${esc(diagramUrl)}" alt="${esc(choice.body + "の解説図")}" decoding="async">`)}
           <figcaption>${esc(choice.body + "の解説図")}</figcaption>
         </figure>` : ""}</div>
       </li>`;
@@ -889,7 +889,7 @@ function showQuestion() {
       </div>
       ${underlineApply}
       ${questionBodyMarkup(q, "question-body", imageOnly)}
-      ${imageOnly ? `<figure class="question-figure"><img class="question-image" src="${esc(officialPage)}" alt="${q.id === "DMQ-0079" ? "公式冊子の関数従属性と選択肢" : "公式冊子の問題と選択肢"}"></figure>` : q.asset_key ? `<figure class="question-figure"><img class="question-image" id="exercise-question-image" ${canEdit && q.published === false ? "hidden" : `src="${esc(questionImageUrl(q))}"`} alt="問題の図表"></figure>` : ""}
+      ${imageOnly ? `<figure class="question-figure">${imageFrameHtml(`<img class="question-image" src="${esc(officialPage)}" alt="${q.id === "DMQ-0079" ? "公式冊子の関数従属性と選択肢" : "公式冊子の問題と選択肢"}" decoding="async">`)}</figure>` : q.asset_key ? `<figure class="question-figure">${imageFrameHtml(`<img class="question-image" id="exercise-question-image" ${canEdit && q.published === false ? "" : `src="${esc(questionImageUrl(q))}"`} alt="問題の図表" decoding="async">`)}</figure>` : ""}
       <div class="choices ${choiceLayout(q, imageOnly)}">${choiceOrder
       .map((id, pos) => {
         const c = q.choices.find((v) => v.id === id)!;
@@ -1799,7 +1799,7 @@ function showQuestionEditor(
     <label class="check"><input name="published" type="checkbox" ${q.published ? "checked" : ""}>公開する</label>
     <label>図表画像（PNG・JPEG・WebP、5MB以下）<input id="asset-file" type="file" accept="image/png,image/jpeg,image/webp"></label>
     <button type="button" id="upload-asset" class="secondary">図表をアップロード</button><p id="asset-status" role="status"></p>
-    <div id="asset-preview"><img id="admin-editor-image" class="question-image" alt="現在の図表" hidden></div>
+    <div id="asset-preview">${q.asset_key ? imageFrameHtml('<img id="admin-editor-image" class="question-image" alt="現在の図表" decoding="async">') : '<img id="admin-editor-image" class="question-image" alt="現在の図表" hidden>'}</div>
     <label>タイトル<input name="title" value="${esc(q.title)}" required></label>
     <label>問題文<textarea name="body" required>${esc(q.body)}</textarea></label>
     <label>分類<select name="category_id">${categories
@@ -1840,6 +1840,10 @@ function showQuestionEditor(
     q.asset_key = await uploadQuestionImage(q.id, file);
     await load();
     if (!form.isConnected) return;
+    const previewBox = form.querySelector<HTMLElement>("#asset-preview");
+    if (previewBox && !previewBox.querySelector(".image-frame")) {
+      previewBox.innerHTML = imageFrameHtml('<img id="admin-editor-image" class="question-image" alt="現在の図表" decoding="async">');
+    }
     await loadAdminImage(q, "#admin-editor-image");
     form.querySelector("#asset-status")!.textContent = "画像を保存しました。";
   });
@@ -1894,12 +1898,56 @@ async function uploadQuestionImage(questionId: string, file: File, choiceId?: nu
   return body.key;
 }
 
+function setImageFrameState(
+  image: HTMLImageElement,
+  state: "loading" | "loaded" | "error",
+  errorMessage?: string,
+) {
+  const frame = image.closest<HTMLElement>(".image-frame");
+  if (!frame) return;
+  frame.classList.toggle("is-loading", state === "loading");
+  frame.classList.toggle("is-loaded", state === "loaded");
+  frame.classList.toggle("is-error", state === "error");
+  image.hidden = state === "error";
+  frame.querySelectorAll(".image-error-message").forEach((el) => el.remove());
+  if (state === "error" && errorMessage) {
+    const msg = document.createElement("p");
+    msg.className = "image-error-message";
+    msg.setAttribute("role", "alert");
+    msg.textContent = errorMessage;
+    frame.append(msg);
+  }
+}
+
+function bindImageFrames(root: ParentNode) {
+  root.querySelectorAll<HTMLImageElement>(".image-frame img").forEach((image) => {
+    if (image.dataset.diagramUrl) return;
+    const src = image.getAttribute("src");
+    if (!src) {
+      setImageFrameState(image, "loading");
+      return;
+    }
+    if (image.complete) {
+      if (image.naturalWidth > 0) setImageFrameState(image, "loaded");
+      else setImageFrameState(image, "error", "画像を読み込めませんでした。");
+      return;
+    }
+    setImageFrameState(image, "loading");
+    image.addEventListener("load", () => setImageFrameState(image, "loaded"), { once: true });
+    image.addEventListener(
+      "error",
+      () => setImageFrameState(image, "error", "画像を読み込めませんでした。"),
+      { once: true },
+    );
+  });
+}
+
 async function loadAdminImage(q: Question, selector: string) {
   const image = document.querySelector<HTMLImageElement>(selector);
   if (!image || !q.asset_key) return;
   const assetKey = q.asset_key;
   image.dataset.assetKey = assetKey;
-  image.hidden = false;
+  setImageFrameState(image, "loading");
   const bundled = bundledQuestionImage(q);
   if (bundled) {
     if (image.src.startsWith("blob:")) {
@@ -1907,6 +1955,18 @@ async function loadAdminImage(q: Question, selector: string) {
       adminImageUrls.delete(image.src);
     }
     image.src = bundled;
+    if (image.complete) {
+      image.hidden = image.naturalWidth === 0;
+      setImageFrameState(image, image.naturalWidth > 0 ? "loaded" : "error", "画像を読み込めませんでした。");
+    } else {
+      image.addEventListener("load", () => {
+        image.hidden = false;
+        setImageFrameState(image, "loaded");
+      }, { once: true });
+      image.addEventListener("error", () => {
+        setImageFrameState(image, "error", "画像を読み込めませんでした。");
+      }, { once: true });
+    }
     return;
   }
   await loadAdminImageUrl(image, questionImageUrl(q));
@@ -1914,6 +1974,7 @@ async function loadAdminImage(q: Question, selector: string) {
 
 async function loadAdminImageUrl(image: HTMLImageElement, src: string) {
   const assetKey = image.dataset.assetKey;
+  setImageFrameState(image, "loading");
   try {
     const { data } = await auth!.auth.getSession();
     const response = await fetch(
@@ -1935,15 +1996,26 @@ async function loadAdminImageUrl(image: HTMLImageElement, src: string) {
     const url = URL.createObjectURL(blob);
     adminImageUrls.add(url);
     image.src = url;
+    await image.decode().catch(() => undefined);
+    if (!image.isConnected || image.dataset.assetKey !== assetKey) return;
     image.hidden = false;
+    setImageFrameState(image, "loaded");
   } catch {
     if (image.isConnected) {
-      image.hidden = true;
-      const message = document.createElement("p");
-      message.textContent =
-        "図表を読み込めませんでした。画像の保存先を確認してください。";
-      message.setAttribute("role", "alert");
-      image.parentElement?.append(message);
+      if (image.closest(".image-frame")) {
+        setImageFrameState(
+          image,
+          "error",
+          "図表を読み込めませんでした。画像の保存先を確認してください。",
+        );
+      } else {
+        image.hidden = true;
+        const message = document.createElement("p");
+        message.textContent =
+          "図表を読み込めませんでした。画像の保存先を確認してください。";
+        message.setAttribute("role", "alert");
+        image.parentElement?.append(message);
+      }
     }
   }
 }
@@ -2031,7 +2103,7 @@ function showQuestionPreview(
       <span class="muted">出典: ${esc(q.source || "未設定")}</span>
     </p>
     ${questionBodyMarkup(q, "question-body", imageOnly)}
-    ${imageOnly ? `<figure class="question-figure"><img class="question-image" src="${esc(officialPage)}" alt="${q.id === "DMQ-0079" ? "公式冊子の関数従属性と選択肢" : "公式冊子の問題と選択肢"}"></figure>` : q.asset_key ? `<figure class="question-figure"><img id="admin-saved-image" class="question-image" alt="${afterSave ? "保存した問題の図表" : "問題の図表"}"></figure>` : ""}
+    ${imageOnly ? `<figure class="question-figure">${imageFrameHtml(`<img class="question-image" src="${esc(officialPage)}" alt="${q.id === "DMQ-0079" ? "公式冊子の関数従属性と選択肢" : "公式冊子の問題と選択肢"}" decoding="async">`)}</figure>` : q.asset_key ? `<figure class="question-figure">${imageFrameHtml(`<img id="admin-saved-image" class="question-image" alt="${afterSave ? "保存した問題の図表" : "問題の図表"}" decoding="async">`)}</figure>` : ""}
     <div class="choices ${choiceLayout(q, imageOnly)}">${choices.map((c, i) => `<div class="choice ${c.id === q.correct ? "correct" : ""}">
       <span class="choice-label"${imageOnly ? ` aria-label="${labels[i]}、${esc(c.body.replaceAll("\u0332", ""))}"` : ""}>${labels[i]}</span>
       ${imageOnly ? "" : `<span class="choice-text">${renderQuestionBodyMarkdown(c.body)}</span>`}
@@ -2045,6 +2117,7 @@ function showQuestionPreview(
     ${q.origin === "ai_original" ? adminDifficultyDetails(q.difficulty_assessment) : ""}
     ${reviewPanelMarkup}
   </section>`;
+  bindImageFrames(editor);
   if (q.asset_key && !imageOnly) void loadAdminImage(q, "#admin-saved-image");
   editor.querySelectorAll<HTMLImageElement>("[data-diagram-url]").forEach((image) => {
     void loadAdminImageUrl(image, image.dataset.diagramUrl!);
@@ -2278,6 +2351,7 @@ async function route() {
   });
 }
 function bind() {
+  bindImageFrames(app);
   document.querySelectorAll<HTMLElement>("[data-action]").forEach(
     (b) =>
       (b.onclick = (event) =>

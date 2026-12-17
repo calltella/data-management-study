@@ -30,6 +30,10 @@ function escapeHtmlAttr(value: string): string {
     .replaceAll(">", "&gt;");
 }
 
+export function imageFrameHtml(imgMarkup: string): string {
+  return `<span class="image-frame is-loading"><span class="image-placeholder" aria-hidden="true"><span class="image-placeholder-spinner"></span><span class="image-placeholder-text">画像を読み込んでいます…</span></span>${imgMarkup}</span>`;
+}
+
 explanationMarkdown.renderer.rules.image = (tokens, idx) => {
   const token = tokens[idx];
   const src = String(token?.attrGet("src") ?? "");
@@ -37,7 +41,9 @@ explanationMarkdown.renderer.rules.image = (tokens, idx) => {
     return "";
   }
   const alt = token?.content ?? "";
-  return `<img class="explanation-diagram-image" src="${escapeHtmlAttr(src)}" alt="${escapeHtmlAttr(alt)}" loading="lazy">`;
+  return imageFrameHtml(
+    `<img class="explanation-diagram-image" src="${escapeHtmlAttr(src)}" alt="${escapeHtmlAttr(alt)}" loading="lazy" decoding="async">`,
+  );
 };
 
 const isSpaceOrNewline = (ch: number) => ch === 0x20 || ch === 0x09 || ch === 0x0a || ch === 0x0d;
