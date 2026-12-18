@@ -17,3 +17,7 @@ AGENTS.md
 # 検証で生成するファイル
 test-results/
 playwright-report/
+
+# ローカルエージェントスキル定義
+.agents/
+skills-lock.json

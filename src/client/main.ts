@@ -303,18 +303,18 @@ function home() {
   const majorCategories = categories.filter((c) => c.level === 1);
   const categoryCountText = majorCategories.length ? `${majorCategories.length}分野` : "";
   const bPaidCases = Math.max(0, bTotalCases - bFreeCases);
-  const subjectABadge =
+  const subjectAMeta =
     questions.length > 0
-      ? `全問無料｜公開 ${questions.length}問${categoryCountText ? `・${categoryCountText}` : ""}`
+      ? `全問無料 ｜ 公開 ${questions.length}問${categoryCountText ? `・${categoryCountText}` : ""}`
       : "全問無料";
-  const subjectBBadge =
+  const subjectBMeta =
     bPaidCases > 0
-      ? `資料タブ・タイマー付き｜無料体験${bFreeCases}問・有料版${bPaidCases}問`
-      : `資料タブ・タイマー付き｜無料${bFreeCases}問`;
-  const categoryChips = majorCategories
+      ? `資料タブ・タイマー付き ｜ 無料体験 ${bFreeCases}問・有料版 ${bPaidCases}問`
+      : `資料タブ・タイマー付き ｜ 無料 ${bFreeCases}問`;
+  const categoryRows = majorCategories
     .map(
       (c) =>
-        `<span class="home-category-chip">${esc(c.name)} <small>(${publishedQuestionCount(c.id)}問)</small></span>`,
+        `<li class="home-category-item"><span class="home-category-name">${esc(c.name)}</span><span class="home-category-count">${publishedQuestionCount(c.id)}問</span></li>`,
     )
     .join("");
   const sortedMajorCounts = majorCategories
@@ -355,15 +355,15 @@ function home() {
         ${studyAdviceHtml}
         <div class="home-subjects">
           <article class="card home-subject-card">
-            <span class="home-subject-badge">${esc(subjectABadge)}</span>
             <h2>科目A（四肢択一）</h2>
+            <p class="home-subject-meta">${esc(subjectAMeta)}</p>
             <p class="muted">科目Aはすべて無料です。登録なしですぐ始められ、出題数や分野を絞って練習できます。選択肢ごとの解説や図解にも対応しています。</p>
-            ${categoryChips ? `<div class="home-category-chips">${categoryChips}</div>` : ""}
+            ${categoryRows ? `<ul class="home-category-list" aria-label="科目Aの出題分野">${categoryRows}</ul>` : ""}
             <a class="home-subject-link" href="#practice">科目Aの演習を始める →</a>
           </article>
           <article class="card home-subject-card">
-            <span class="home-subject-badge">${esc(subjectBBadge)}</span>
             <h2>科目B（ケース演習）</h2>
+            <p class="home-subject-meta">${esc(subjectBMeta)}</p>
             <p class="muted">IPA公式サンプルを含む無料体験${bFreeCases}問は登録なしですぐ試せます。有料版では科目Bの有料問題にも回答できます。</p>
             <ul class="home-subject-points">
               <li>資料タブや表ジャンプで本文と設問を素早く往復</li>
@@ -379,8 +379,10 @@ function home() {
           <h2>2027年度開始予定の新しい試験に向けて</h2>
           <p>データマネジメント試験（仮称）の科目A・科目Bを学ぶアプリです。IPA公表のシラバス案を参考にした非公式の学習支援です。</p>
           <p class="small">名称・実施予定は変更される場合があります。</p>
-          <a target="_blank" rel="noopener noreferrer" href="https://www.ipa.go.jp/shiken/syllabus/henkou/2026/20260630.html">IPA公式：試験概要・シラバス案 ↗</a><br>
-          <a target="_blank" rel="noopener noreferrer" href="https://www.ipa.go.jp/shiken/syllabus/henkou/2026/20260622.html">IPA公式：サンプル問題 ↗</a>
+          <div class="home-exam-links">
+            <a target="_blank" rel="noopener noreferrer" href="https://www.ipa.go.jp/shiken/syllabus/henkou/2026/20260630.html">IPA公式：試験概要・シラバス案 ↗</a>
+            <a target="_blank" rel="noopener noreferrer" href="https://www.ipa.go.jp/shiken/syllabus/henkou/2026/20260622.html">IPA公式：サンプル問題 ↗</a>
+          </div>
         </section>
         ${lowerRightGuide}
       </div>
