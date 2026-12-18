@@ -658,17 +658,8 @@ function choiceDiagramUrl(questionId: string, choiceId: number, key: string) {
   return `/api/images/${encodeURIComponent(questionId)}?choice=${choiceId}&v=${encodeURIComponent(key)}`;
 }
 
-function bundledQuestionImage(q: Question): string | undefined {
-  if (!/^DMQ-\d{4}$/.test(q.id)) return;
-  const key = `ipa-original/${q.id}.png`;
-  const legacyOfficialFigure = (q.id === "DMQ-0002" || q.id === "DMQ-0003")
-    && q.asset_key === `questions/${q.id}/figure.png`;
-  if (q.asset_key === key || legacyOfficialFigure) return `/${key}?v=3`;
-}
-
 function questionImageUrl(q: Question): string {
-  return bundledQuestionImage(q)
-    ?? `/api/images/${encodeURIComponent(q.id)}?v=${encodeURIComponent(q.asset_key ?? "")}`;
+  return `/api/images/${encodeURIComponent(q.id)}?v=${encodeURIComponent(q.asset_key ?? "")}`;
 }
 
 function choiceLayout(q: Question, imageOnly: boolean) {
@@ -1945,30 +1936,7 @@ function bindImageFrames(root: ParentNode) {
 async function loadAdminImage(q: Question, selector: string) {
   const image = document.querySelector<HTMLImageElement>(selector);
   if (!image || !q.asset_key) return;
-  const assetKey = q.asset_key;
-  image.dataset.assetKey = assetKey;
-  setImageFrameState(image, "loading");
-  const bundled = bundledQuestionImage(q);
-  if (bundled) {
-    if (image.src.startsWith("blob:")) {
-      URL.revokeObjectURL(image.src);
-      adminImageUrls.delete(image.src);
-    }
-    image.src = bundled;
-    if (image.complete) {
-      image.hidden = image.naturalWidth === 0;
-      setImageFrameState(image, image.naturalWidth > 0 ? "loaded" : "error", "画像を読み込めませんでした。");
-    } else {
-      image.addEventListener("load", () => {
-        image.hidden = false;
-        setImageFrameState(image, "loaded");
-      }, { once: true });
-      image.addEventListener("error", () => {
-        setImageFrameState(image, "error", "画像を読み込めませんでした。");
-      }, { once: true });
-    }
-    return;
-  }
+  image.dataset.assetKey = q.asset_key;
   await loadAdminImageUrl(image, questionImageUrl(q));
 }
 

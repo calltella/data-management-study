@@ -214,6 +214,31 @@ export default {
       if (url.pathname.startsWith("/api/images/") && request.method === "GET") {
         if (!env.QUESTION_IMAGES)
           return json({ error: "画像ストレージが未設定です。" }, 503);
+        if (url.pathname.startsWith("/api/images/explanation-diagrams/")) {
+          const filename = decodeURIComponent(
+            url.pathname.slice("/api/images/explanation-diagrams/".length),
+          );
+          if (!/^[a-zA-Z0-9_.-]+\.(?:svg|png|jpe?g|webp)$/u.test(filename))
+            return json({ error: "画像がありません。" }, 404);
+          const obj = await env.QUESTION_IMAGES.get(
+            `explanation-diagrams/${filename}`,
+          );
+          if (!obj) return json({ error: "画像がありません。" }, 404);
+          const fallbackType = filename.endsWith(".svg")
+            ? "image/svg+xml"
+            : filename.endsWith(".png")
+              ? "image/png"
+              : filename.endsWith(".webp")
+                ? "image/webp"
+                : "image/jpeg";
+          return new Response(obj.body, {
+            headers: {
+              "Content-Type": obj.httpMetadata?.contentType ?? fallbackType,
+              "Cache-Control": "public, max-age=300",
+              "X-Content-Type-Options": "nosniff",
+            },
+          });
+        }
         const id = decodeURIComponent(
           url.pathname.slice("/api/images/".length),
         );

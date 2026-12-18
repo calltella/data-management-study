@@ -214,7 +214,14 @@ test("管理画面と演習画面から問題・解説を編集できる", async
   await expect(explanationInput).toBeFocused();
   await explanationInput.fill("演習中に更新した全体解説");
   await dialog.getByRole("textbox", { name: "アの解説", exact: true }).fill("演習中に更新した個別解説");
-  await dialog.locator('input[name="choice-diagram-1"]').setInputFiles("public/ipa-original/DMQ-0068.png");
+  await dialog.locator('input[name="choice-diagram-1"]').setInputFiles({
+    name: "diagram.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+      "base64",
+    ),
+  });
   refuseSave = true;
   await dialog.getByRole("button", { name: "保存する" }).click();
   await expect(dialog.getByRole("alert")).toHaveText("保存に失敗しました");

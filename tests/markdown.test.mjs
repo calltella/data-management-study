@@ -87,13 +87,15 @@ test("問題文Markdownは太字と下線のみ許可し、生HTMLや他の記�
   assert.doesNotMatch(html, /<script>|<h3>|<em>/);
 });
 
-test("解説Markdownの図解画像はLazyLoadシマーフレームでラップされる", () => {
-  const html = renderExplanationMarkdown("![図解サンプル](/explanation-diagrams/sample.png)");
-  assert.match(html, /class="image-frame is-loading"/);
-  assert.match(html, /class="image-placeholder"/);
-  assert.match(html, /画像を読み込んでいます…/);
-  assert.match(
-    html,
-    /<img class="explanation-diagram-image" src="\/explanation-diagrams\/sample\.png" alt="図解サンプル" loading="lazy" decoding="async">/,
-  );
+test("解説Markdownの図解画像はR2配信パスへ統一されLazyLoadシマーフレームでラップされる", () => {
+  for (const inputSrc of ["/api/images/explanation-diagrams/sample.png", "/explanation-diagrams/sample.png"]) {
+    const html = renderExplanationMarkdown(`![図解サンプル](${inputSrc})`);
+    assert.match(html, /class="image-frame is-loading"/);
+    assert.match(html, /class="image-placeholder"/);
+    assert.match(html, /画像を読み込んでいます…/);
+    assert.match(
+      html,
+      /<img class="explanation-diagram-image" src="\/api\/images\/explanation-diagrams\/sample\.png" alt="図解サンプル" loading="lazy" decoding="async">/,
+    );
+  }
 });

@@ -37,12 +37,14 @@ export function imageFrameHtml(imgMarkup: string): string {
 explanationMarkdown.renderer.rules.image = (tokens, idx) => {
   const token = tokens[idx];
   const src = String(token?.attrGet("src") ?? "");
-  if (!/^\/explanation-diagrams\/[a-zA-Z0-9_.-]+\.(?:svg|png|jpe?g|webp)$/u.test(src)) {
+  const match = /^(?:\/api\/images)?(\/explanation-diagrams\/[a-zA-Z0-9_.-]+\.(?:svg|png|jpe?g|webp))$/u.exec(src);
+  if (!match) {
     return "";
   }
+  const resolvedSrc = `/api/images${match[1]}`;
   const alt = token?.content ?? "";
   return imageFrameHtml(
-    `<img class="explanation-diagram-image" src="${escapeHtmlAttr(src)}" alt="${escapeHtmlAttr(alt)}" loading="lazy" decoding="async">`,
+    `<img class="explanation-diagram-image" src="${escapeHtmlAttr(resolvedSrc)}" alt="${escapeHtmlAttr(alt)}" loading="lazy" decoding="async">`,
   );
 };
 

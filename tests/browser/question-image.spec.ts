@@ -60,11 +60,20 @@ test("IPA過去問の公式図表を演習画面で読み込む", async ({ page 
   await page.route("**/api/demo", (route) =>
     route.fulfill({ json: { categories: demoCategories, questions: [question] } }),
   );
+  await page.route("**/api/images/*", (route) =>
+    route.fulfill({
+      contentType: "image/png",
+      body: Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+        "base64",
+      ),
+    }),
+  );
   await page.goto("/#practice");
   await page.getByRole("button", { name: "最初から出題する", exact: true }).click();
 
   const image = page.getByRole("img", { name: "問題の図表" });
-  await expect(image).toHaveAttribute("src", "/ipa-original/DMQ-0068.png?v=2");
+  await expect(image).toHaveAttribute("src", "/api/images/DMQ-0068?v=ipa-original%2FDMQ-0068.png");
   await image.evaluate((node: HTMLImageElement) => node.decode());
   await expect(image).toBeVisible();
 });
