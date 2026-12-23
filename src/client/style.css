@@ -83,6 +83,9 @@ textarea:focus-visible {
   outline-offset: 3px;
 }
 header {
+  position: sticky;
+  top: 0;
+  z-index: 15;
   height: 80px;
   background: white;
   border-bottom: 1px solid #d0d7de;
@@ -1223,8 +1226,8 @@ textarea {
 }
 
 .admin-search-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  display: flex;
+  flex-wrap: wrap;
   gap: 12px;
   align-items: center;
 }
@@ -1249,6 +1252,13 @@ textarea {
   margin: 0;
   flex: none;
 }
+.admin-check select {
+  width: auto;
+  min-height: 36px;
+  margin: 0;
+  padding: 6px 10px;
+  font-size: 13px;
+}
 .admin-status-actions {
   display: flex;
   flex-wrap: wrap;
@@ -1257,12 +1267,18 @@ textarea {
 }
 @media (max-width: 720px) {
   .admin-search-row {
-    grid-template-columns: 1fr;
     gap: 8px;
+  }
+  .admin-search {
+    flex: 1 1 100%;
+    min-width: 0;
   }
 }
 .admin-search {
   position: relative;
+  flex: 0 1 320px;
+  width: 100%;
+  min-width: 220px;
 }
 .admin-search input {
   min-height: 36px;
