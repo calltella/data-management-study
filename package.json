@@ -16,6 +16,7 @@
     "@playwright/test": "1.65.1",
     "@types/markdown-it": "^14.2.0",
     "cf": "^1.0.0-beta.32",
+    "pdfkit": "^0.21.0",
     "typescript": "^7.0.2",
     "vite": "^8.3.0"
   },

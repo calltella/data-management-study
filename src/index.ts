@@ -35,6 +35,7 @@ const allowed = new Set([
   "admin_question_difficulty",
   "admin_save_question_difficulty",
   "prepare_account_deletion",
+  "glossary",
   "b_catalog",
   "b_reveal_case",
   "b_start_exercise",
@@ -136,6 +137,37 @@ export default {
             502,
           );
         return json({ ok: true });
+      }
+      if (url.pathname === "/api/glossary/pdf" && request.method === "GET") {
+        if (!env.QUESTION_IMAGES)
+          return json({ error: "ファイルストレージが未設定です。" }, 503);
+        if (!token)
+          return json(
+            { error: "用語集PDFのダウンロードにはログインが必要です。" },
+            401,
+          );
+        const { data, error } = await db.auth.getUser(token);
+        if (error || !data.user)
+          return json({ error: "ログインし直してください。" }, 401);
+        const status = await db.rpc("dm_account_status");
+        if (status.error || !status.data?.active)
+          return json(
+            { error: "この学習アプリのアカウントは利用停止中です。" },
+            403,
+          );
+        const obj = await env.QUESTION_IMAGES.get(
+          "documents/detamane-glossary.pdf",
+        );
+        if (!obj) return json({ error: "用語集PDFは現在準備中です。" }, 404);
+        return new Response(obj.body, {
+          headers: {
+            "Content-Type": "application/pdf",
+            "Content-Disposition":
+              'attachment; filename="detamane-glossary.pdf"',
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+          },
+        });
       }
       const diagramChoice = url.searchParams.get("choice");
       const validDiagramChoice = diagramChoice === null || /^[1-4]$/.test(diagramChoice);

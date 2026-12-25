@@ -292,3 +292,27 @@ export function formatDurationJapanese(seconds: number): string {
   }
   return `${minutes}分${String(secs).padStart(2, "0")}秒`;
 }
+
+export interface GlossaryCategory {
+  id: string;
+  name: string;
+}
+
+export interface GlossaryTerm {
+  id: string;
+  term: string;
+  reading: string;
+  english: string;
+  category_id: string;
+  importance: "core" | "related";
+  short_definition: string;
+  detail_markdown: string;
+  diagram_key: string | null;
+  related_term_ids: string[];
+  sort_order: number;
+}
+
+export interface GlossaryResponse {
+  categories: GlossaryCategory[];
+  terms: GlossaryTerm[];
+}
