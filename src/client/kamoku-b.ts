@@ -20,7 +20,7 @@ import { imageFrameHtml, renderExplanationMarkdown, renderQuestionBodyMarkdown }
 import { bindWhiteboard, whiteboardToggle } from "./whiteboard.ts";
 
 export interface KamokuBContext {
-  render: (content: string) => void;
+  render: (content: string, options?: { wide?: boolean }) => void;
   isAdmin: () => boolean;
   isLoggedIn: () => boolean;
   isConfigured: () => boolean;
@@ -423,7 +423,7 @@ function renderSetupView(ctx: KamokuBContext): void {
     <div class="b-paid-panel${visibleOriginalCases.length ? " b-paid-panel-divided" : ""}">
       <div class="b-paid-panel-head">
         <span class="b-badge b-badge-paid">有料プラン（準備中）</span>
-        <strong>${!canAccessPaid && paidTotalCount ? `🔒 有料オリジナル問題 ${paidTotalCount}問収録済み（有料会員向けに公開予定）` : "今後の追加予定"}</strong>
+        <strong>${!canAccessPaid && paidTotalCount ? `有料オリジナル問題 ${paidTotalCount}問収録済み（有料会員向けに公開予定）` : "今後の追加予定"}</strong>
       </div>
       <p class="small muted">${esc(bPlannedPaidSummary.description)}</p>
       <ul class="b-plan-list small">
@@ -434,7 +434,7 @@ function renderSetupView(ctx: KamokuBContext): void {
       <div class="b-planned-themes">
         <p class="small"><strong>収録予定の技能分野（全4大項目・16小項目）</strong></p>
         <div class="b-tag-row">
-          ${majors.map((m) => `<span class="b-skill-tag">🔒 ${esc(m.code)}. ${esc(m.name)}</span>`).join("")}
+          ${majors.map((m) => `<span class="b-skill-tag">${esc(m.code)}. ${esc(m.name)}</span>`).join("")}
         </div>
       </div>
     </div>
@@ -442,55 +442,44 @@ function renderSetupView(ctx: KamokuBContext): void {
 
   const totalPublished = sampleCases.length + visibleOriginalCases.length;
 
-  ctx.render(`
-    <div class="section-heading">
-      <div>
-        <h1>今日の学習を始めましょう。</h1>
-        <p class="muted">問題を選んで、自分のペースで科目Bのケース演習に取り組めます。</p>
-      </div>
-    </div>
-    ${noticeText ? `<div role="status" class="notice">${esc(noticeText)}</div>` : ""}
-    <div class="b-setup-tabs b-history-subject-tabs" role="tablist" aria-label="出題の科目切替">
-      <button type="button" role="tab" class="b-setup-tab" data-b-switch-subject="a" aria-selected="false">科目A</button>
-      <button type="button" role="tab" class="b-setup-tab active" data-b-switch-subject="b" aria-selected="true">科目B</button>
-    </div>
-    <form id="b-practice-form" class="card setup">
-      <div class="setup-heading">
-        <h2>出題条件</h2>
-        <span class="small muted">利用可能な問題 ${totalPublished}問</span>
-      </div>
+  ctx.render(
+    `<article class="b-setup-page">
+      <h1 class="page-title">科目B演習問題</h1>
+      <p class="page-lead">資料と設問を行き来しながら解く実践形式のケース演習です。</p>
+      ${noticeText ? `<div role="status" class="notice">${esc(noticeText)}</div>` : ""}
+      <form id="b-practice-form" class="card setup">
+        <div class="setup-heading">
+          <h2>出題条件</h2>
+          <span class="small muted">このタブの一覧 ${activeCases.length}件（利用可能 計${totalPublished}件：公式サンプル${sampleCases.length}件／オリジナル${visibleOriginalCases.length}件）</span>
+        </div>
 
-      <div class="b-setup-tabs" role="tablist" aria-label="問題の種類">
-        <button type="button" role="tab" class="b-setup-tab${activeSetupTab === "sample" ? " active" : ""}" data-b-setup-tab="sample" aria-selected="${activeSetupTab === "sample"}">
-          IPA公式サンプル（無料）
-        </button>
-        <button type="button" role="tab" class="b-setup-tab${activeSetupTab === "original" ? " active" : ""}" data-b-setup-tab="original" aria-selected="${activeSetupTab === "original"}">
-          オリジナル演習問題（AI作成・${canAccessPaid ? `全${visibleOriginalCases.length}問` : `無料体験${originalFreeCases.length}問`}）
-        </button>
-      </div>
+        <div class="b-setup-tabs" role="tablist" aria-label="問題の種類">
+          <button type="button" role="tab" class="b-setup-tab${activeSetupTab === "sample" ? " active" : ""}" data-b-setup-tab="sample" aria-selected="${activeSetupTab === "sample"}">
+            IPA公式サンプル（無料・${sampleCases.length}件）
+          </button>
+          <button type="button" role="tab" class="b-setup-tab${activeSetupTab === "original" ? " active" : ""}" data-b-setup-tab="original" aria-selected="${activeSetupTab === "original"}">
+            オリジナル演習問題（AI作成・${canAccessPaid ? `全${visibleOriginalCases.length}件` : `無料体験${originalFreeCases.length}件`}）
+          </button>
+        </div>
 
-      <div class="b-setup-tabpanel" role="tabpanel">
-        ${activeSetupTab === "sample" ? sampleTabPanel : originalTabPanel}
-      </div>
+        <div class="b-setup-tabpanel" role="tabpanel">
+          ${activeSetupTab === "sample" ? sampleTabPanel : originalTabPanel}
+        </div>
 
-      ${
-        activeCases.length
-          ? `<div class="setup-actions">
-              <button type="submit">選択した問題を出題する</button>
-              ${activeSetupTab === "original" && latestStatus.has_active_exercise ? '<button type="button" class="secondary" data-b-resume-exercise>中断している有料演習を再開</button>' : ""}
-            </div>`
-          : ""
-      }
-    </form>
-  `);
+        ${
+          activeCases.length
+            ? `<div class="setup-actions">
+                <button type="submit">選択した問題を出題する</button>
+                ${activeSetupTab === "original" && latestStatus.has_active_exercise ? '<button type="button" class="secondary" data-b-resume-exercise>中断している有料演習を再開</button>' : ""}
+              </div>`
+            : ""
+        }
+      </form>
+    </article>`,
+    { wide: false },
+  );
 
   noticeText = "";
-
-  document
-    .querySelector<HTMLButtonElement>('[data-b-switch-subject="a"]')
-    ?.addEventListener("click", () => {
-      location.hash = "practice";
-    });
 
   document
     .querySelectorAll<HTMLButtonElement>("[data-b-setup-tab]")
@@ -996,8 +985,8 @@ function renderExerciseView(
       totalElapsedSeconds != null
         ? formatDurationJapanese(totalElapsedSeconds)
         : null;
-    ctx.render(`
-      <section class="card completed">
+    ctx.render(
+      `<section class="card completed">
         <div class="completed-header">
           <h1>科目B 演習が完了しました。</h1>
           <p class="completed-comment">${esc(completedComment)}</p>
@@ -1010,8 +999,9 @@ function renderExerciseView(
         <div class="completed-actions">
           <button type="button" data-b-finish>科目Bの出題条件へ戻る</button>
         </div>
-      </section>
-    `);
+      </section>`,
+      { wide: false },
+    );
     document.querySelector("[data-b-finish]")?.addEventListener("click", () => {
       currentExercise = null;
       renderSetupView(ctx);
@@ -1141,8 +1131,8 @@ function renderExerciseView(
 
   const isLastCase = currentIndex === ex.items.length - 1;
 
-  ctx.render(`
-    <div class="b-workspace${wideCaseMode ? " wide-case" : ""}" data-mobile-tab="${mobileTab}">
+  ctx.render(
+    `<div class="b-workspace${wideCaseMode ? " wide-case" : ""}" data-mobile-tab="${mobileTab}">
       <div class="b-topbar card">
         <div class="b-topbar-left">
           <button type="button" class="secondary b-tiny-btn" data-b-back-setup>${ex.persisted ? "中断" : "← 出題条件"}</button>
@@ -1179,7 +1169,7 @@ function renderExerciseView(
 
         <section class="card b-pane b-pane-right" aria-label="設問と解答">
           <div class="b-mobile-ref-trigger">
-            <button type="button" class="secondary b-tiny-btn" data-b-open-ref-modal>📄 問題文・表を別枠で確認</button>
+            <button type="button" class="secondary b-tiny-btn" data-b-open-ref-modal>問題文・表を別枠で確認</button>
           </div>
           ${questionTabsHtml}
           <div class="b-prompt-box">
@@ -1225,8 +1215,9 @@ function renderExerciseView(
         </div>
         <div class="b-ref-dialog-body">${scenarioHtml}</div>
       </dialog>
-    </div>
-  `);
+    </div>`,
+    { wide: true },
+  );
 
   bindExerciseEvents(item, q, ctx);
   startTimer(item);

@@ -18,18 +18,23 @@ const viewports = [
 ];
 
 for (const vp of viewports) {
-  test(`${vp.name}で「ログインせずに始める」押下後に見出しと開始ボタンがヘッダー下に収まりフォーカスとハイライトが付く`, async ({
+  test(`${vp.name}で「出題条件を選んで始める」押下後に見出しと開始ボタンがヘッダー下に収まりフォーカスとハイライトが付く`, async ({
     page,
   }) => {
     await page.setViewportSize({ width: vp.width, height: vp.height });
-    await page.goto("/");
+    await page.goto("/#kamoku-a");
 
-    const cta = page.getByRole("link", { name: "ログインせずに始める" });
+    const cta = page.getByRole("link", {
+      name: "出題条件を選んで始める（分野・出題数・出題順）",
+    });
     await cta.click();
 
     const heading = page.locator("#practice-setup-heading");
     const form = page.locator("#practice-form");
-    const startButton = page.getByRole("button", { name: "最初から出題する", exact: true });
+    const startButton = page.getByRole("button", {
+      name: "この条件で演習を始める",
+      exact: true,
+    });
 
     await expect(heading).toBeVisible();
     await expect(heading).toBeFocused();
@@ -46,8 +51,6 @@ for (const vp of viewports) {
       return {
         headerBottom: hRect.bottom,
         headingTop: tRect.top,
-        headingBottom: tRect.bottom,
-        startTop: sRect.top,
         startBottom: sRect.bottom,
         viewportHeight: window.innerHeight,
         activeId: document.activeElement?.id ?? "",
@@ -63,9 +66,11 @@ for (const vp of viewports) {
     page,
   }) => {
     await page.setViewportSize({ width: vp.width, height: vp.height });
-    await page.goto("/");
+    await page.goto("/#kamoku-a");
 
-    const cta = page.getByRole("link", { name: "ログインせずに始める" });
+    const cta = page.getByRole("link", {
+      name: "出題条件を選んで始める（分野・出題数・出題順）",
+    });
     await cta.focus();
     await page.keyboard.press("Enter");
 

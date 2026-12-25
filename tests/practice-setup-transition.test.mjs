@@ -114,22 +114,27 @@ test("main.ts は文言・デフォルト値・開始ボタン数を維持しつ
   const mainTs = fs.readFileSync(path.resolve("src/client/main.ts"), "utf8");
   assert.match(
     mainTs,
-    /<a class="button home-primary-cta" href="#practice" data-focus-setup="1">[\s\S]*?ログインせずに始める[\s\S]*?<\/a>/,
+    /<button type="button" class="btn-primary quick-start-btn" data-action="quick-start-10">[\s\S]*?ログインせず10問解く[\s\S]*?<\/button>/,
   );
   assert.match(
     mainTs,
-    /<a class="home-subject-link" href="#practice" data-focus-setup="1">科目Aの演習を始める →<\/a>/,
+    /<a class="quick-start-custom-link" href="#practice" data-focus-setup="1">出題条件を選んで始める<\/a>/,
   );
   assert.match(
     mainTs,
-    /<form id="practice-form" class="card setup" aria-labelledby="practice-setup-heading">/,
+    /<a class="quick-start-custom-link" href="#practice" data-focus-setup="1">出題条件を選んで始める（分野・出題数・出題順）<\/a>/,
   );
   assert.match(
     mainTs,
-    /<h2 id="practice-setup-heading" tabindex="-1">出題条件<\/h2>[\s\S]*?<div class="setup-actions setup-actions-top"><button type="submit">最初から出題する<\/button>/,
+    /<form id="practice-form" class="card setup setup-panel" aria-labelledby="practice-setup-heading">/,
   );
-  const startButtons = mainTs.match(/<button type="submit">最初から出題する<\/button>/g) ?? [];
-  assert.equal(startButtons.length, 1, "最初から出題するボタンは1つだけであること");
+  assert.match(
+    mainTs,
+    /<h1 id="practice-setup-heading" class="page-title setup-title" tabindex="-1">出題条件<\/h1>[\s\S]*?<div class="setup-actions setup-actions-top">\s*<button type="submit" class="btn-primary">この条件で演習を始める<\/button>/,
+  );
+  const startButtons =
+    mainTs.match(/<button type="submit" class="btn-primary">この条件で演習を始める<\/button>/g) ?? [];
+  assert.equal(startButtons.length, 1, "この条件で演習を始めるボタンは1つだけであること");
   assert.match(mainTs, /\bcount = 10,/);
   assert.match(mainTs, /\brandomOrder = true,/);
   assert.match(mainTs, /window\.matchMedia\("\(prefers-reduced-motion: reduce\)"\)\.matches/);

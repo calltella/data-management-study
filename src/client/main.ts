@@ -32,6 +32,18 @@ import {
 } from "./practice-result-storage.ts";
 import { createPracticeSetupFocusController } from "./practice-setup-focus.ts";
 import {
+  formatPracticeSetupHint,
+  formatWrongSummaryMessage,
+  getChangelogEntries,
+  renderChangelogList,
+  renderChangelogPage,
+  renderExamInfoPage,
+  renderPolicyPage,
+  renderReportPage,
+  setPageMeta,
+} from "./info-pages.ts";
+import { siteConfig } from "../data/site-config.ts";
+import {
   buildKamokuBHistoryMarkup,
   cleanupKamokuB,
   renderKamokuB,
@@ -180,24 +192,130 @@ const ratingStates = new Map<
   { value: number; saved: number; saving: boolean }
 >();
 const labels = ["ア", "イ", "ウ", "エ"];
-const icon = '<img src="/favicon.svg" alt="" width="40" height="40">';
+type BreadcrumbItem = { label: string; href?: string };
+type RenderOptions = {
+  breadcrumb?: ReadonlyArray<BreadcrumbItem>;
+  wide?: boolean;
+};
+
+function currentRoutePath(): string {
+  return location.hash.slice(1).split("?")[0];
+}
 function isKamokuBRoute(): boolean {
-  return location.hash.slice(1).split("?")[0] === "b-practice";
+  return currentRoutePath() === "b-practice";
+}
+function scrollToPageTop() {
+  window.scrollTo({ top: 0, behavior: "auto" });
+}
+function resetPracticeConditionsToDefault() {
+  selectedCategories = categories
+    .filter((c) => c.level === 1)
+    .map((c) => c.id);
+  selectedOrigins = questionOrigins.map(([origin]) => origin);
+  count = 10;
+  randomOrder = true;
+  shuffle = false;
+  wrong = false;
+}
+function defaultBreadcrumb(): BreadcrumbItem[] {
+  const path = currentRoutePath();
+  if (!path) {
+    return [{ label: "トップ" }];
+  }
+  if (path === "kamoku-a") {
+    return [{ label: "トップ", href: "#" }, { label: "科目A演習問題" }];
+  }
+  if (path === "practice") {
+    return [
+      { label: "トップ", href: "#" },
+      { label: "科目A演習問題", href: "#kamoku-a" },
+      { label: exercise ? "問題演習" : "出題条件" },
+    ];
+  }
+  if (path === "practice-result") {
+    return [
+      { label: "トップ", href: "#" },
+      { label: "科目A演習問題", href: "#kamoku-a" },
+      { label: "結果" },
+    ];
+  }
+  const labelsByPath: Record<string, string> = {
+    "b-practice": "科目B演習問題",
+    glossary: "用語集",
+    history: "学習履歴",
+    account: "マイページ",
+    admin: "管理者メニュー",
+    login: "ログイン",
+    "exam-info": "試験情報",
+    policy: "問題の作成方針",
+    report: "誤りの報告",
+    changelog: "更新履歴",
+  };
+  return [
+    { label: "トップ", href: "#" },
+    { label: labelsByPath[path] ?? "科目A演習問題" },
+  ];
+}
+function breadcrumbMarkup(items: ReadonlyArray<BreadcrumbItem>): string {
+  return `<nav class="site-breadcrumb" aria-label="パンくずリスト"><ol>${items
+    .map((item, idx) => {
+      const isLast = idx === items.length - 1;
+      if (item.href && !isLast) {
+        return `<li><a href="${esc(item.href)}">${esc(item.label)}</a></li>`;
+      }
+      return `<li aria-current="page">${esc(item.label)}</li>`;
+    })
+    .join("")}</ol></nav>`;
 }
 function header() {
-  const onB = isKamokuBRoute();
-  return `<header><div class="header-inner"><a class="brand" href="#">${icon}<span class="brand-text"><span class="brand-title">デタマネ</span><span class="brand-sub">データマネジメント試験 演習問題</span></span></a><nav><a href="${onB ? "#b-practice" : "#practice"}">学習する</a><a href="#glossary">用語集</a>${session ? '<a href="#history">学習履歴</a><a href="#account">マイページ</a>' : '<a href="#login">ログイン</a>'}${admin ? '<a href="#admin">管理者</a>' : ""}</nav></div></header>`;
+  return `<header><div class="header-inner"><a class="brand" href="#"><span class="brand-text"><span class="brand-title">デタマネ</span><span class="brand-sub">IPAデータマネジメント試験 演習問題サイト</span></span></a><nav aria-label="主要ナビゲーション"><a href="#kamoku-a">科目A</a><a href="#b-practice">科目B</a>${session ? '<a href="#glossary">用語集</a><a href="#history">学習履歴</a><a href="#account">マイページ</a>' : '<a href="#login">ログイン</a>'}${admin ? '<a href="#admin">管理者</a>' : ""}</nav></div></header>`;
+}
+function sidebar() {
+  return `<aside class="site-sidebar" aria-label="サイドメニュー">
+    <section class="sidebar-group">
+      <h2 class="sidebar-heading">メニュー</h2>
+      <ul class="sidebar-list">
+        <li><a href="#kamoku-a">科目A演習問題</a></li>
+        <li><a href="#b-practice">科目B演習問題</a></li>
+        <li><a href="${session ? "#practice" : "#login"}" data-action="sidebar-review-wrong">間違えた問題の復習</a></li>
+        <li><a href="#history">学習履歴</a></li>
+        <li><a href="#glossary">用語集</a></li>
+      </ul>
+    </section>
+    <section class="sidebar-group">
+      <h2 class="sidebar-heading">試験情報</h2>
+      <ul class="sidebar-list">
+        <li><a href="${esc(siteConfig.ipaExamOverviewUrl)}" target="_blank" rel="noopener noreferrer">試験日程・申込期間</a></li>
+        <li><a href="${esc(siteConfig.ipaExamOverviewUrl)}" target="_blank" rel="noopener noreferrer">出題範囲（シラバス）</a></li>
+        <li><a href="#exam-info?section=categories">科目Aの分野構成</a></li>
+      </ul>
+    </section>
+    <section class="sidebar-group">
+      <h2 class="sidebar-heading">このサイトについて</h2>
+      <ul class="sidebar-list">
+        <li><a href="#policy">問題の作成方針</a></li>
+        <li><a href="#report">誤りの報告</a></li>
+        <li><a href="#changelog">更新履歴</a></li>
+      </ul>
+    </section>
+  </aside>`;
+}
+function footer() {
+  return `<footer><div class="footer-inner"><div class="footer-row"><strong>デタマネ</strong><nav class="footer-nav" aria-label="フッターリンク"><a href="#kamoku-a">科目A</a><a href="#b-practice">科目B</a><a href="#changelog">更新履歴</a><a href="#policy">問題の作成方針</a><a href="#report">誤りの報告</a></nav></div><p class="footer-note">© デタマネ｜IPA過去問の著作権はIPAに帰属します。非公式の学習支援サイトです。</p></div></footer>`;
 }
 const adminImageUrls = new Set<string>();
 function releaseAdminImages() {
   for (const url of adminImageUrls) URL.revokeObjectURL(url);
   adminImageUrls.clear();
 }
-function render(content: string) {
+function render(content: string, options: RenderOptions = {}) {
   releaseAdminImages();
+  const wide = Boolean(options.wide);
+  const crumbs = options.breadcrumb ?? defaultBreadcrumb();
   app.innerHTML =
     header() +
-    `<main${startup === "loading" ? ' aria-busy="true"' : ""}>${startup === "ready" && !configured ? '<div class="banner">サンプルモード · 動作確認用の問題を出題します。回答履歴は保存しません。</div>' : ""}${notice ? `<div role="status" class="notice">${esc(notice)}</div>` : ""}${content}</main><footer><div class="footer-inner">デタマネ · データマネジメント試験（科目A・科目B）の非公式学習支援アプリ<br><small>© デタマネ｜IPA過去問の著作権はIPAに帰属します。過去問の解説およびオリジナル問題の無断転記・複製・AI学習への利用を禁じます。</small></div></footer>`;
+    `<div class="site-shell${wide ? " is-wide" : ""}"><main${startup === "loading" ? ' aria-busy="true"' : ""}>${startup === "ready" ? breadcrumbMarkup(crumbs) : ""}${startup === "ready" && !configured ? '<div class="banner">サンプルモード：動作確認用の問題を出題します。回答履歴は保存しません。</div>' : ""}${notice ? `<div role="status" class="notice">${esc(notice)}</div>` : ""}${content}</main>${wide ? "" : sidebar()}</div>` +
+    footer();
   bind();
 }
 async function readJson<T>(res: Response, endpoint: string): Promise<T> {
@@ -309,93 +427,118 @@ function authModeTab(text: string, mode: "login" | "register" | "reset") {
 }
 
 function home() {
+  setPageMeta(
+    "デタマネ｜IPAデータマネジメント試験 演習問題サイト",
+    "IPAデータマネジメント試験（仮称）の科目A・科目B演習問題サイト。登録なしで解け、即採点・解説付きで学習できます。",
+  );
   const majorCategories = categories.filter((c) => c.level === 1);
-  const categoryCountText = majorCategories.length ? `${majorCategories.length}分野` : "";
+  const categoryCountText = majorCategories.length
+    ? `全${majorCategories.length}分野`
+    : "全分野";
   const bPaidCases = Math.max(0, bTotalCases - bFreeCases);
-  const subjectAMeta =
-    questions.length > 0
-      ? `全問無料 ｜ 公開 ${questions.length}問${categoryCountText ? `・${categoryCountText}` : ""}`
-      : "全問無料";
-  const subjectBMeta =
+  const bCountSummary =
     bPaidCases > 0
-      ? `資料タブ・タイマー付き ｜ 無料体験 ${bFreeCases}問・有料版 ${bPaidCases}問`
-      : `資料タブ・タイマー付き ｜ 無料 ${bFreeCases}問`;
-  const categoryRows = majorCategories
-    .map(
-      (c) =>
-        `<li class="home-category-item"><span class="home-category-name">${esc(c.name)}</span><span class="home-category-count">${publishedQuestionCount(c.id)}問</span></li>`,
-    )
-    .join("");
-  const sortedMajorCounts = majorCategories
-    .map((c) => ({ name: c.name, count: publishedQuestionCount(c.id) }))
-    .filter((item) => item.count > 0)
-    .sort((a, b) => b.count - a.count);
-  const topThree = sortedMajorCounts.slice(0, 3);
-  const topThreeSum = topThree.reduce((sum, item) => sum + item.count, 0);
-  const topThreeRatio =
-    questions.length > 0 ? Math.round((topThreeSum / questions.length) * 100) : 0;
-  const daysAt10PerDay = Math.ceil(questions.length / 10);
-  const studyAdviceHtml =
-    questions.length >= 20 && topThree.length >= 3
-      ? `<aside class="home-study-note" aria-label="学習の進め方"><p><strong>学習の目安：</strong>公開中の科目A ${questions.length}問のうち、<strong>${topThree.map((t) => `${esc(t.name)}（${t.count}問）`).join("・")}</strong>の3分野で全体の約${topThreeRatio}%を占めます。まずは1日10問ペース（約${daysAt10PerDay}日で1周）で全分野に触れ、正答率60%未満の分野から重点的に解き直すのがおすすめです。</p></aside>`
-      : `<aside class="home-study-note" aria-label="学習の進め方"><p><strong>学習の目安：</strong>まずは1日10問を目安に全分野へ一通り触れ、正答率60%未満の分野や間違えた問題から重点的に解き直すのがおすすめです。</p></aside>`;
-  const lowerRightGuide = session
-    ? ""
-    : `<section class="card home-account-guide" aria-label="ユーザー登録とご利用プランのご案内">
-          <h2>ユーザー登録と有料版のご案内</h2>
-          <ul>
-            <li><strong>科目Aは全問無料</strong>：登録なしですぐにすべての問題へ挑戦できます</li>
-            <li><strong>ユーザー登録（無料）</strong>：回答履歴や分野別正答率の確認、間違えた問題だけの復習、演習の途中保存・再開が使えます</li>
-            <li><strong>有料版</strong>：科目Bの有料問題${bPaidCases > 0 ? `（${bPaidCases}問）` : ""}に回答できます</li>
-          </ul>
-          <p class="small muted">登録しなくても、科目Aの全問と科目Bの無料体験問題（${bFreeCases}問）をすぐ始められます。</p>
-          <a class="button secondary" href="#login">ログイン・新規登録へ</a>
-        </section>`;
+      ? `無料体験${bFreeCases}ケース・有料版${bPaidCases}ケース（計${bTotalCases}ケース）`
+      : `無料体験${bFreeCases}ケース`;
+  const recentLogs = getChangelogEntries().slice(0, 5);
   render(
-    `<div class="home-layout">
-      <section class="welcome home-hero">
-        <h1>毎日の一問が、<br>確かな理解につながる。</h1>
-        <p>${session ? "今日も演習を続けましょう。科目A（四肢択一）と科目B（ケース演習）の両方に対応し、回答履歴や苦手分野を見ながら学習を進められます。" : "科目Aは登録なし・全問無料で即開始できます。科目B（ケース演習）の無料体験にも対応し、解説を読んでデータマネジメントの知識を自分のペースで定着させられます。"}</p>
-        <div class="home-cta-actions">
-          <a class="button home-primary-cta" href="#practice" data-focus-setup="1">${session ? "学習を始める" : "ログインせずに始める"}</a>
-          <a class="button secondary" href="#b-practice">${session ? "科目Bを始める" : `科目Bを試す（無料${bFreeCases}問）`}</a>
-          ${session ? '<a class="home-login-jump" href="#history">学習履歴を見る →</a>' : '<a class="home-login-jump" href="#login">ログイン・新規登録はこちら →</a>'}
-        </div>
-        ${studyAdviceHtml}
-        <div class="home-subjects">
-          <article class="card home-subject-card">
-            <h2>科目A（四肢択一）</h2>
-            <p class="home-subject-meta">${esc(subjectAMeta)}</p>
-            <p class="muted">科目Aはすべて無料です。登録なしですぐ始められ、出題数や分野を絞って練習できます。選択肢ごとの解説や図解にも対応しています。</p>
-            ${categoryRows ? `<ul class="home-category-list" aria-label="科目Aの出題分野">${categoryRows}</ul>` : ""}
-            <a class="home-subject-link" href="#practice" data-focus-setup="1">科目Aの演習を始める →</a>
-          </article>
-          <article class="card home-subject-card">
-            <h2>科目B（ケース演習）</h2>
-            <p class="home-subject-meta">${esc(subjectBMeta)}</p>
-            <p class="muted">IPA公式サンプルを含む無料体験${bFreeCases}問は登録なしですぐ試せます。有料版では科目Bの有料問題にも回答できます。</p>
-            <ul class="home-subject-points">
-              <li>資料タブや表ジャンプで本文と設問を素早く往復</li>
-              <li>目安時間タイマー・テキストマーカー・メモ欄を搭載</li>
-              <li>${bPaidCases > 0 ? `全${bTotalCases}問（無料体験${bFreeCases}問／有料版で追加${bPaidCases}問に回答可能）` : `全${bTotalCases}問（無料体験${bFreeCases}問）`}</li>
-            </ul>
-            <a class="home-subject-link" href="#b-practice">科目Bの演習ページへ進む →</a>
-          </article>
-        </div>
-      </section>
-      <div class="home-lower-grid${session ? " is-single" : ""}">
-        <section class="exam-info">
-          <h2>2027年度開始予定の新しい試験に向けて</h2>
-          <p>データマネジメント試験（仮称）の科目A・科目Bを学ぶアプリです。IPA公表のシラバス案を参考にした非公式の学習支援です。</p>
-          <p class="small">名称・実施予定は変更される場合があります。</p>
-          <div class="home-exam-links">
-            <a target="_blank" rel="noopener noreferrer" href="https://www.ipa.go.jp/shiken/syllabus/henkou/2026/20260630.html">IPA公式：試験概要・シラバス案 ↗</a>
-            <a target="_blank" rel="noopener noreferrer" href="https://www.ipa.go.jp/shiken/syllabus/henkou/2026/20260622.html">IPA公式：サンプル問題 ↗</a>
+    `<article class="home-page">
+      <h1 class="page-title">デタマネ｜IPAデータマネジメント試験 演習問題サイト</h1>
+      <p class="page-lead">科目A（${esc(categoryCountText)}・${questions.length}問）と科目B（ケース演習・${esc(bCountSummary)}）を登録なしで解けます。間違えた問題は解説と一緒に見直せます。</p>
+
+      <div class="portal-boxes">
+        <section class="quick-start-box" aria-labelledby="portal-kamoku-a-heading">
+          <h2 id="portal-kamoku-a-heading" class="quick-start-title">科目A演習問題</h2>
+          <p class="quick-start-desc">${esc(categoryCountText)}・${questions.length}問の四肢択一問題。選択肢を押すと即採点され、解説を確認できます。</p>
+          <div class="quick-start-actions">
+            <button type="button" class="btn-primary quick-start-btn" data-action="quick-start-10">${session ? "今すぐ10問解く" : "ログインせず10問解く"}</button>
+            <a class="quick-start-custom-link" href="#kamoku-a">科目Aの分野から解く</a>
+            <a class="quick-start-custom-link" href="#practice" data-focus-setup="1">出題条件を選んで始める</a>
           </div>
         </section>
-        ${lowerRightGuide}
+
+        <section class="quick-start-box" aria-labelledby="portal-kamoku-b-heading">
+          <h2 id="portal-kamoku-b-heading" class="quick-start-title">科目B演習問題</h2>
+          <p class="quick-start-desc">資料と設問を行き来しながら解くケース演習。現在、${esc(bCountSummary)}を収録しています。</p>
+          <div class="quick-start-actions">
+            <a class="button secondary" href="#b-practice">科目B演習問題ページへ進む</a>
+          </div>
+        </section>
       </div>
-    </div>`,
+
+      <section class="home-section changelog-section" aria-labelledby="changelog-heading">
+        <div class="section-heading-inline">
+          <h2 id="changelog-heading" class="section-title">更新情報</h2>
+          <a class="section-more-link" href="#changelog">すべての更新履歴を見る</a>
+        </div>
+        ${renderChangelogList(recentLogs)}
+      </section>
+    </article>`,
+    {
+      breadcrumb: [{ label: "トップ" }],
+    },
+  );
+}
+
+function kamokuAHome() {
+  setPageMeta(
+    "科目A演習問題｜デタマネ",
+    "IPAデータマネジメント試験（仮称）科目Aの演習問題ページ。全分野・分野別の問題一覧からすぐに解き始められます。",
+  );
+  const majorCategories = categories.filter((c) => c.level === 1);
+  const categoryCountText = majorCategories.length
+    ? `全${majorCategories.length}分野`
+    : "全分野";
+  const categoryRows = majorCategories
+    .map(
+      (c, i) =>
+        `<tr class="${i % 2 === 1 ? "is-alt" : ""}">
+          <td class="col-num">${i + 1}</td>
+          <td class="col-name">${esc(c.name)}</td>
+          <td class="col-count">${publishedQuestionCount(c.id)}問</td>
+          <td class="col-action"><button type="button" class="table-link-btn" data-category-start="${esc(c.id)}">この分野を解く</button></td>
+        </tr>`,
+    )
+    .join("");
+  const recentLogs = getChangelogEntries().slice(0, 5);
+  render(
+    `<article class="home-page">
+      <h1 class="page-title">科目A演習問題</h1>
+      <p class="page-lead">${esc(categoryCountText)}・${questions.length}問。登録なしで解けます。間違えた問題は解説と一緒に見直せます。</p>
+
+      <section class="quick-start-box" aria-labelledby="quick-start-heading">
+        <h2 id="quick-start-heading" class="quick-start-title">まずは10問</h2>
+        <p class="quick-start-desc">${esc(categoryCountText)}からランダムに10問を出題します。選択肢を押すと即採点され、解説を確認できます。</p>
+        <div class="quick-start-actions">
+          <button type="button" class="btn-primary quick-start-btn" data-action="quick-start-10">${session ? "今すぐ10問解く" : "ログインせず10問解く"}</button>
+          <a class="quick-start-custom-link" href="#practice" data-focus-setup="1">出題条件を選んで始める（分野・出題数・出題順）</a>
+        </div>
+      </section>
+
+      <section class="home-section" aria-labelledby="category-table-heading">
+        <h2 id="category-table-heading" class="section-title">分野から解く</h2>
+        ${
+          categoryRows
+            ? `<div class="table-scroll"><table class="data-table category-table">
+                <thead><tr><th scope="col" class="col-num">No.</th><th scope="col">分野</th><th scope="col" class="col-count">問題数</th><th scope="col" class="col-action">演習</th></tr></thead>
+                <tbody>${categoryRows}</tbody>
+              </table></div>`
+            : '<p class="muted">分野データを読み込んでいます。</p>'
+        }
+        <p class="home-b-note">科目B（ケース演習）無料体験${bFreeCases}ケースは<a href="#b-practice">科目B演習問題ページ</a>から取り組めます。</p>
+      </section>
+
+      <section class="home-section changelog-section" aria-labelledby="changelog-heading">
+        <div class="section-heading-inline">
+          <h2 id="changelog-heading" class="section-title">更新情報</h2>
+          <a class="section-more-link" href="#changelog">すべての更新履歴を見る</a>
+        </div>
+        ${renderChangelogList(recentLogs)}
+      </section>
+    </article>`,
+    {
+      breadcrumb: [{ label: "トップ", href: "#" }, { label: "科目A演習問題" }],
+    },
   );
 }
 
@@ -413,6 +556,10 @@ function loginPage() {
         : authMode === "password"
           ? "新しいパスワード"
           : "ログイン";
+  setPageMeta(
+    `${title}｜デタマネ`,
+    "デタマネへのログイン・新規登録・パスワード再設定ページです。",
+  );
   render(
     `<div class="auth-page">
       <a class="auth-back-link" href="#">← トップへ戻る</a>
@@ -516,41 +663,176 @@ function practice() {
     showQuestion();
     return;
   }
-  render(
-    `<div class="section-heading"><div><h1>今日の学習を始めましょう。</h1><p class="muted">分野を選んで、自分のペースで取り組めます。</p></div></div><div class="b-setup-tabs b-history-subject-tabs" role="tablist" aria-label="出題の科目切替"><button type="button" role="tab" class="b-setup-tab active" data-practice-subject="a" aria-selected="true">科目A</button><button type="button" role="tab" class="b-setup-tab" data-practice-subject="b" aria-selected="false">科目B</button></div><form id="practice-form" class="card setup" aria-labelledby="practice-setup-heading"><div class="setup-heading"><h2 id="practice-setup-heading" tabindex="-1">出題条件</h2><span class="small muted">公開問題 ${questions.length}問</span></div><div class="setup-actions setup-actions-top"><button type="submit">最初から出題する</button>${session ? '<button type="button" data-action="resume" class="secondary">中断している問題から再開</button>' : ""}<p class="small muted setup-default-hint">初期設定（全分野・ランダム・10問）のまま開始できます</p></div><fieldset class="practice-origins"><legend>問題の種類</legend>${questionOrigins.map(([origin, label]) => `<label class="check"><input type="checkbox" name="origin" value="${origin}" ${selectedOrigins.includes(origin) ? "checked" : ""}>${label}</label>`).join("")}</fieldset><div class="setup-group"><div class="setup-group-header"><h3>分野</h3><div class="category-actions"><button type="button" class="secondary" data-category-selection="all">全選択</button><button type="button" class="secondary" data-category-selection="none">全解除</button></div></div><div class="categories">${categoryOptions()}</div></div><div class="setup-group setup-options-group"><h3>出題設定</h3><div class="settings"><label class="count-setting">出題数<select name="count">${[10, 15, 20, 25, 30, 0].map((n) => `<option value="${n}" ${count === n ? "selected" : ""}>${n || "全部"}</option>`).join("")}</select></label><label class="check"><input name="randomOrder" type="checkbox" ${randomOrder ? "checked" : ""}>ランダムに出題</label><label class="check"><input name="shuffle" type="checkbox" ${shuffle ? "checked" : ""}>選択肢を並べ替える</label><label class="check${!session ? " is-disabled" : ""}"><input name="wrong" type="checkbox" ${wrong ? "checked" : ""} ${!session ? "disabled" : ""}><span>最後の回答が不正解の問題だけ${!session ? '<span class="disabled-reason">（ログインと回答履歴が必要）</span>' : ""}</span></label></div></div><section class="setup-guidance muted likelihood-guide" aria-labelledby="likelihood-guide-title"><p><strong id="likelihood-guide-title">AIの出題予想</strong>　IPAの科目Aシラバス案と公式サンプル問題をもとに、科目Aとの関連度を5段階で評価しています。</p>
-    <details>
-      <summary>5段階の意味を見る</summary>
-      <dl>
-        <dt>${likelihoodLabels[5]}</dt><dd>重視される知識や判断をそのまま問う問題。</dd>
-        <dt>${likelihoodLabels[4]}</dt><dd>学習項目に対応し、その知識を具体例に当てはめる問題。</dd>
-        <dt>${likelihoodLabels[3]}</dt><dd>共通する知識を使うものの、設問の焦点は少し異なる問題。</dd>
-        <dt>${likelihoodLabels[2]}</dt><dd>接点があり、背景を理解する助けになる問題。</dd>
-        <dt>${likelihoodLabels[1]}</dt><dd>接点は少なく、学習範囲の周辺にある知識を扱う問題。</dd>
-      </dl>
-    </details></section></form>`,
+  setPageMeta(
+    "出題条件の設定｜デタマネ",
+    "科目A演習問題の分野・出題順・出題数を選んで学習を開始できます。",
   );
-  document
-    .querySelector<HTMLButtonElement>('[data-practice-subject="b"]')
-    ?.addEventListener("click", () => {
-      location.hash = "b-practice";
-    });
+  const countChoices = [
+    { value: 10, label: "10問" },
+    { value: 20, label: "20問" },
+    { value: 30, label: "30問" },
+    { value: 0, label: "全問" },
+  ];
+  const activeCountValue = countChoices.some((c) => c.value === count)
+    ? count
+    : 10;
+  const majorCategories = categories.filter((c) => c.level === 1);
+  const matchingCountInitial = questions.filter(
+    (q) =>
+      selectedOrigins.includes(q.origin) &&
+      includesCategory(q.category_id, selectedCategories, categories),
+  ).length;
+  const setupHintInitial = formatPracticeSetupHint({
+    selectedCategoryNames: majorCategories
+      .filter((c) => selectedCategories.includes(c.id))
+      .map((c) => c.name),
+    totalCategoryCount: majorCategories.length,
+    selectedOriginCount: selectedOrigins.length,
+    totalOriginCount: questionOrigins.length,
+    randomOrder,
+    count: activeCountValue,
+    wrongOnly: wrong,
+    shuffle,
+  });
+  render(
+    `<div class="b-setup-tabs b-history-subject-tabs" role="tablist" aria-label="出題の科目切替"><button type="button" role="tab" class="b-setup-tab active" data-practice-subject="a" aria-selected="true">科目A</button><button type="button" role="tab" class="b-setup-tab" data-practice-subject="b" aria-selected="false">科目B</button></div>
+    <form id="practice-form" class="card setup setup-panel" aria-labelledby="practice-setup-heading">
+      <div class="setup-heading">
+        <h1 id="practice-setup-heading" class="page-title setup-title" tabindex="-1">出題条件</h1>
+        <span class="small muted">対象問題 <strong data-matching-count>${matchingCountInitial}問</strong> ／ 公開 ${questions.length}問</span>
+      </div>
+      <div class="setup-actions setup-actions-top">
+        <button type="submit" class="btn-primary">この条件で演習を始める</button>
+        ${session ? '<button type="button" data-action="resume" class="secondary">中断している問題から再開</button>' : ""}
+        <p class="small muted setup-default-hint" data-setup-summary>${esc(setupHintInitial)}</p>
+      </div>
+      <section class="setup-group">
+        <div class="setup-group-header">
+          <h2 class="setup-section-title">分野</h2>
+          <div class="category-actions">
+            <button type="button" class="secondary" data-category-selection="all">全選択</button>
+            <button type="button" class="secondary" data-category-selection="none">全解除</button>
+          </div>
+        </div>
+        <div class="categories">${categoryOptions()}</div>
+      </section>
+      <section class="setup-group">
+        <h2 class="setup-section-title">出題順</h2>
+        <div class="option-toggle-group" role="radiogroup" aria-label="出題順">
+          <label class="option-toggle${randomOrder ? " is-selected" : ""}"><input type="radio" name="randomOrderMode" value="random" ${randomOrder ? "checked" : ""}><span>ランダム</span></label>
+          <label class="option-toggle${!randomOrder ? " is-selected" : ""}"><input type="radio" name="randomOrderMode" value="sequential" ${!randomOrder ? "checked" : ""}><span>順番どおり</span></label>
+        </div>
+      </section>
+      <section class="setup-group">
+        <h2 class="setup-section-title">出題数</h2>
+        <div class="option-toggle-group" role="radiogroup" aria-label="出題数">
+          ${countChoices
+            .map(
+              (item) =>
+                `<label class="option-toggle${activeCountValue === item.value ? " is-selected" : ""}"><input type="radio" name="count" value="${item.value}" ${activeCountValue === item.value ? "checked" : ""}><span>${item.label}</span></label>`,
+            )
+            .join("")}
+        </div>
+      </section>
+      <section class="setup-group setup-options-group">
+        <h2 class="setup-section-title">その他の条件</h2>
+        <fieldset class="practice-origins"><legend>問題の種類</legend>${questionOrigins.map(([origin, label]) => `<label class="check"><input type="checkbox" name="origin" value="${origin}" ${selectedOrigins.includes(origin) ? "checked" : ""}>${label}</label>`).join("")}</fieldset>
+        <div class="settings">
+          <label class="check"><input name="shuffle" type="checkbox" ${shuffle ? "checked" : ""}>選択肢を並べ替える</label>
+          <label class="check${!session ? " is-disabled" : ""}"><input name="wrong" type="checkbox" ${wrong ? "checked" : ""} ${!session ? "disabled" : ""}><span>最後の回答が不正解の問題だけ${!session ? '<span class="disabled-reason">（ログインと回答履歴が必要）</span>' : ""}</span></label>
+        </div>
+      </section>
+      <section class="setup-guidance muted likelihood-guide" aria-labelledby="likelihood-guide-title"><p><strong id="likelihood-guide-title">AIの出題予想</strong>　IPAの科目Aシラバス案と公式サンプル問題をもとに、科目Aとの関連度を5段階で評価しています。</p>
+      <details>
+        <summary>5段階の意味を見る</summary>
+        <dl>
+          <dt>${likelihoodLabels[5]}</dt><dd>重視される知識や判断をそのまま問う問題。</dd>
+          <dt>${likelihoodLabels[4]}</dt><dd>学習項目に対応し、その知識を具体例に当てはめる問題。</dd>
+          <dt>${likelihoodLabels[3]}</dt><dd>共通する知識を使うものの、設問の焦点は少し異なる問題。</dd>
+          <dt>${likelihoodLabels[2]}</dt><dd>接点があり、背景を理解する助けになる問題。</dd>
+          <dt>${likelihoodLabels[1]}</dt><dd>接点は少なく、学習範囲の周辺にある知識を扱う問題。</dd>
+        </dl>
+      </details></section>
+    </form>`,
+  );
   const categoryInputs = Array.from(
     document.querySelectorAll<HTMLInputElement>('input[name="category"]'),
   );
   const originInputs = Array.from(
     document.querySelectorAll<HTMLInputElement>('input[name="origin"]'),
   );
+  const shuffleInput = document.querySelector<HTMLInputElement>('input[name="shuffle"]');
+  const wrongInput = document.querySelector<HTMLInputElement>('input[name="wrong"]');
+  const updateSetupSummary = () => {
+    const selectedCategoryIds = categoryInputs
+      .filter((input) => input.checked)
+      .map((input) => input.value);
+    const activeOriginIds = originInputs
+      .filter((input) => input.checked)
+      .map((input) => input.value);
+    const orderRadio = document.querySelector<HTMLInputElement>(
+      'input[name="randomOrderMode"]:checked',
+    );
+    const countRadio = document.querySelector<HTMLInputElement>(
+      'input[name="count"]:checked',
+    );
+    const matching = questions.filter(
+      (q) =>
+        activeOriginIds.includes(q.origin) &&
+        includesCategory(q.category_id, selectedCategoryIds, categories),
+    ).length;
+    const countEl = document.querySelector<HTMLElement>("[data-matching-count]");
+    if (countEl) countEl.textContent = `${matching}問`;
+    const summaryEl = document.querySelector<HTMLElement>("[data-setup-summary]");
+    if (summaryEl) {
+      summaryEl.textContent = formatPracticeSetupHint({
+        selectedCategoryNames: majorCategories
+          .filter((c) => selectedCategoryIds.includes(c.id))
+          .map((c) => c.name),
+        totalCategoryCount: majorCategories.length,
+        selectedOriginCount: activeOriginIds.length,
+        totalOriginCount: questionOrigins.length,
+        randomOrder: orderRadio ? orderRadio.value !== "sequential" : randomOrder,
+        count: countRadio ? Number(countRadio.value) : activeCountValue,
+        wrongOnly: Boolean(wrongInput?.checked),
+        shuffle: Boolean(shuffleInput?.checked),
+      });
+    }
+  };
+  document
+    .querySelectorAll<HTMLInputElement>(
+      'input[name="randomOrderMode"], input[name="count"]',
+    )
+    .forEach((input) => {
+      input.addEventListener("change", () => {
+        const group = input.closest(".option-toggle-group");
+        group?.querySelectorAll(".option-toggle").forEach((label) => {
+          const radio = label.querySelector<HTMLInputElement>("input[type='radio']");
+          label.classList.toggle("is-selected", Boolean(radio?.checked));
+        });
+        updateSetupSummary();
+      });
+    });
+  shuffleInput?.addEventListener("change", updateSetupSummary);
+  wrongInput?.addEventListener("change", updateSetupSummary);
+  document
+    .querySelector<HTMLButtonElement>('[data-practice-subject="b"]')
+    ?.addEventListener("click", () => {
+      location.hash = "b-practice";
+    });
   originInputs.forEach((input) => input.addEventListener("change", () => {
     selectedOrigins = originInputs.filter((choice) => choice.checked).map((choice) => choice.value);
     const pool = questions.filter((q) => selectedOrigins.includes(q.origin));
     document.querySelectorAll<HTMLElement>("[data-category-count]").forEach((label) => {
       label.textContent = `（${publishedQuestionCount(label.dataset.categoryCount!, pool)}問）`;
     });
+    updateSetupSummary();
   }));
   const syncCategories = () => {
     selectedCategories = categoryInputs
       .filter((input) => input.checked)
       .map((input) => input.value);
+    updateSetupSummary();
   };
   categoryInputs.forEach((input) =>
     input.addEventListener("change", syncCategories),
@@ -574,8 +856,8 @@ function practice() {
       const f = new FormData(e.target as HTMLFormElement);
       selectedCategories = f.getAll("category").map(String);
       selectedOrigins = f.getAll("origin").map(String);
-      count = Number(f.get("count"));
-      randomOrder = f.has("randomOrder");
+      count = Number(f.get("count") ?? 10);
+      randomOrder = f.get("randomOrderMode") !== "sequential";
       shuffle = f.has("shuffle");
       wrong = f.has("wrong");
       if (!selectedCategories.length) {
@@ -663,6 +945,7 @@ async function start() {
         ? `指定は${count}問ですが、条件に合う問題は${exercise.available}問です。全${exercise.available}問を出題します。`
         : "";
     showQuestion();
+    scrollToPageTop();
   } catch (error) {
     notice = message(error);
     practice();
@@ -741,25 +1024,37 @@ function questionBodyMarkup(q: Question, className: string, imageOnly: boolean) 
 }
 
 function renderCompleted(ex: Exercise, elapsedSeconds: number | null) {
+  setPageMeta(
+    "演習結果｜デタマネ",
+    "科目A演習の正答率・所要時間・分野別内訳と間違えた問題の一覧を確認できます。",
+  );
   const summary = summarizeExerciseResult(ex, categories);
   const accuracyText =
     summary.answeredCount > 0 ? `${summary.accuracyPercent}%` : "—";
   const scoreText =
     summary.answeredCount === summary.totalCount
-      ? `${summary.correctCount}問正解 ／ ${summary.totalCount}問`
-      : `${summary.correctCount}問正解 ／ 解答${summary.answeredCount}問（全${summary.totalCount}問中）`;
+      ? `${summary.correctCount}問正解 / ${summary.totalCount}問`
+      : `${summary.correctCount}問正解 / 解答${summary.answeredCount}問（全${summary.totalCount}問中）`;
   const elapsedText =
     elapsedSeconds != null ? formatDurationJapanese(elapsedSeconds) : null;
-  const completedComment =
-    summary.answeredCount === 0
-      ? "まずは1問からでも回答して、現在の理解度を確認してみましょう。"
-      : summary.accuracyPercent === 100
-        ? "全問正解です。知識が定着しているので、別分野や科目Bのケース演習にも挑戦できます。"
-        : summary.accuracyPercent >= 80
-          ? "高い正答率です。間違えた問題だけを解き直すとさらに安定します。"
-          : summary.accuracyPercent >= 60
-            ? "基礎は押さえられています。正答率60%未満の分野があれば重点的に復習しましょう。"
-            : "伸びしろが大きい段階です。解説と図解を確認しながら、間違えた問題から解き直しましょう。";
+  const conditionParts: string[] = [];
+  if (ex.localOnly) {
+    conditionParts.push(`科目A・間違えた問題の復習・${ex.items.length}問`);
+  } else {
+    const cond = lastExerciseConditions;
+    const catLabel =
+      !cond || cond.allCategories
+        ? "全分野"
+        : `${cond.selectedCategoryCount}分野`;
+    conditionParts.push(`科目A・${catLabel}・${summary.totalCount}問`);
+  }
+  if (elapsedText) {
+    conditionParts.push(`所要時間：${elapsedText}`);
+  }
+  const wrongSummaryText = formatWrongSummaryMessage(
+    summary.wrongItems,
+    summary.answeredCount,
+  );
   const categoryRows = summary.byCategory
     .map((c) => {
       if (c.answered === 0) {
@@ -768,21 +1063,21 @@ function renderCompleted(ex: Exercise, elapsedSeconds: number | null) {
             <span class="completed-category-name">${esc(c.categoryName)}</span>
             <span class="completed-category-metrics">
               <span class="completed-category-unanswered">未解答</span>
-              <span class="completed-category-fraction">（出題${c.total}問）</span>
+              <span class="completed-category-fraction">0/${c.total}</span>
             </span>
           </div>
           <div class="completed-category-bar" aria-hidden="true"><span class="completed-category-bar-fill" style="width:0%"></span></div>
         </li>`;
       }
       const rate = Math.round((c.correct / c.answered) * 100);
-      const stateClass = rate < 60 ? " is-weak" : rate >= 80 ? " is-strong" : "";
-      const totalHint = c.answered < c.total ? `（出題${c.total}問）` : "";
+      const isWeak = rate < 60;
+      const stateClass = isWeak ? " is-weak" : rate >= 80 ? " is-strong" : "";
       return `<li class="completed-category-item${stateClass}">
         <div class="completed-category-row">
-          <span class="completed-category-name">${esc(c.categoryName)}</span>
+          <span class="completed-category-name">${esc(c.categoryName)}${isWeak ? '<span class="review-tag">要復習</span>' : ""}</span>
           <span class="completed-category-metrics">
             <strong class="completed-category-rate">${rate}%</strong>
-            <span class="completed-category-fraction">${c.correct} / ${c.answered}問${totalHint}</span>
+            <span class="completed-category-fraction">${c.correct}/${c.answered}</span>
           </span>
         </div>
         <div class="completed-category-bar" aria-hidden="true"><span class="completed-category-bar-fill" style="width:${rate}%"></span></div>
@@ -806,28 +1101,36 @@ function renderCompleted(ex: Exercise, elapsedSeconds: number | null) {
     .join("");
   const wrongSection =
     summary.wrongItems.length > 0
-      ? `<div class="completed-section"><h2>間違えた問題一覧（${summary.wrongItems.length}問）</h2><ul class="completed-wrong-list">${wrongRows}</ul></div>`
-      : `<div class="completed-section"><p class="muted">${summary.answeredCount > 0 ? "間違えた問題はありません。" : "解答した問題がありません。"}</p></div>`;
+      ? `<section class="completed-section"><h2>間違えた問題一覧（${summary.wrongItems.length}問）</h2><ul class="completed-wrong-list">${wrongRows}</ul></section>`
+      : "";
   render(
     `<section class="card completed">
       <div class="completed-header">
-        <h1>演習が完了しました。</h1>
-        <p class="completed-comment">${esc(completedComment)}</p>
-        <div class="completed-stats">
-          <div class="completed-stat"><span class="muted small">正答率</span><strong class="completed-accuracy">${esc(accuracyText)}</strong></div>
-          <div class="completed-stat"><span class="muted small">正答数</span><strong class="completed-score">${esc(scoreText)}</strong></div>
-          ${elapsedText ? `<div class="completed-stat"><span class="muted small">所要時間</span><strong class="completed-duration">${esc(elapsedText)}</strong></div>` : ""}
+        <h1 class="page-title">結果</h1>
+        <p class="completed-meta">${esc(conditionParts.join(" ｜ "))}</p>
+        <div class="completed-score-summary">
+          <strong class="completed-accuracy">${esc(accuracyText)}</strong>
+          <span class="completed-score">${esc(scoreText)}</span>
         </div>
+        <p class="completed-wrong-summary">${esc(wrongSummaryText)}</p>
       </div>
-      ${categoryRows ? `<div class="completed-section"><h2>分野別の正答数／出題数</h2><ul class="completed-category-list">${categoryRows}</ul></div>` : ""}
+      ${categoryRows ? `<section class="completed-section"><h2>分野別内訳</h2><ul class="completed-category-list">${categoryRows}</ul></section>` : ""}
       ${wrongSection}
       <div class="completed-actions">
-        ${summary.wrongItems.length > 0 ? button(`間違えた問題だけをもう一度解く（${summary.wrongItems.length}問）`, "retry-wrong") : ""}
+        ${summary.wrongItems.length > 0 ? button("間違えた問題を見直す", "retry-wrong") : ""}
         ${button("新しい演習へ", "finish", summary.wrongItems.length > 0)}
-        ${session ? '<a href="#history">履歴を確認する →</a>' : ""}
+        ${session ? '<a href="#history">学習履歴を見る</a>' : ""}
       </div>
     </section>`,
+    {
+      breadcrumb: [
+        { label: "トップ", href: "#" },
+        { label: "科目A演習問題", href: "#kamoku-a" },
+        { label: "結果" },
+      ],
+    },
   );
+  scrollToPageTop();
 }
 
 function showQuestion() {
@@ -900,19 +1203,30 @@ function showQuestion() {
   const hasNextAction = Boolean(answer || revealed);
   const showPrimaryFinish = Boolean(hasNextAction && isLast);
   const isGuestOrLocal = !session || Boolean(exercise!.localOnly);
+  const totalItems = exercise!.items.length;
+  const majorCategoryName = categoryPath[0]?.name ?? "";
+  setPageMeta(
+    `科目A 問${index + 1}/${totalItems}｜デタマネ`,
+    "IPAデータマネジメント試験 科目Aの演習問題と解説。",
+  );
   render(
     `<section class="card question">
-      <div class="question-meta"><p class="question-breadcrumb" role="navigation" aria-label="出題条件"><a href="#practice" data-action="conditions">出題条件</a> <span class="breadcrumb-separator">»</span> <span>${esc(formatExerciseConditions(exercise!))}</span></p></div>
+      <div class="question-meta"><p class="question-breadcrumb" role="navigation" aria-label="出題条件"><a href="#practice" data-action="conditions">出題条件</a> <span class="breadcrumb-separator">›</span> <span>${esc(formatExerciseConditions(exercise!))}</span></p></div>
+      <div class="question-top-bar">
+        <div class="question-heading">
+          <h1 class="question-number">問 ${index + 1} / ${totalItems}</h1>
+          ${majorCategoryName ? `<span class="question-category-name">${esc(majorCategoryName)}</span>` : ""}
+          ${historyIcons}
+        </div>
+      </div>
       <div class="question-title-row">
-        <h1 class="question-source">${esc(source || q.title)}</h1>
+        <p class="question-source">${esc(source || q.title)}</p>
         ${showPublicId || canEdit ? `<div class="question-title-aside">${showPublicId ? `<p class="question-public-id"><code>${esc(publicId)}</code></p>` : ""}${canEdit ? '<button type="button" class="question-edit-control" data-edit-exercise="body">問題を編集</button>' : ""}</div>` : ""}
       </div>
-      <div class="question-heading"><h2 class="question-number">問 ${index + 1} <span>／ ${exercise!.items.length}問</span></h2>${historyIcons}
-        <div class="question-heading-tools">
-          ${underlineToggle}
-          ${whiteboardToggle}
-          <details class="question-likelihood"><summary>AI判定難易度（クリックして表示）</summary><p>${difficultyDetail}</p></details>
-        </div>
+      <div class="question-heading-tools">
+        ${underlineToggle}
+        ${whiteboardToggle}
+        <details class="question-likelihood"><summary>AI判定難易度（クリックして表示）</summary><p>${difficultyDetail}</p></details>
       </div>
       ${underlineApply}
       ${questionBodyMarkup(q, "question-body", imageOnly)}
@@ -921,20 +1235,31 @@ function showQuestion() {
       .map((id, pos) => {
         const c = q.choices.find((v) => v.id === id)!;
         const excluded = eliminated.has(id);
-        const result = correct === id ? "正解" : answer?.selected === id ? "誤答" : "";
-        return `<div class="choice ${correct === id ? "correct" : ""} ${answer?.selected === id ? "selected" : ""}">
-          ${result ? `<span class="choice-result">${result}</span>` : ""}
+        const isCorrectChoice = correct === id;
+        const isSelectedWrong = answer?.selected === id && correct !== id;
+        const result = isCorrectChoice ? "正解" : isSelectedWrong ? "不正解" : "";
+        const resultClassName = isCorrectChoice ? " is-correct" : isSelectedWrong ? " is-incorrect" : "";
+        return `<div class="choice${isCorrectChoice ? " correct" : ""}${answer?.selected === id ? " selected" : ""}${isSelectedWrong ? " is-wrong" : ""}">
           <button type="button" class="choice-label" data-choice="${id}" ${imageOnly ? `aria-label="${labels[pos]}、${esc(c.body.replaceAll("\u0332", ""))}"` : `aria-labelledby="choice-label-${id} choice-text-${id}"`} id="choice-label-${id}" ${locked || excluded ? "disabled" : ""}>${labels[pos]}</button>
           ${imageOnly ? "" : `<button type="button" class="choice-text" data-eliminate="${id}" id="choice-text-${id}" aria-pressed="${excluded}" ${locked ? "disabled" : ""}>${renderQuestionBodyMarkdown(c.body)}</button>`}
+          ${result ? `<span class="choice-result${resultClassName}">${result}</span>` : ""}
         </div>`;
       })
       .join(
         "",
-      )}</div>${!answer ? '<p class="muted question-choice-hint">記号を押すと回答が確定します。' + (imageOnly ? '' : '選択肢の文を押すと除外・解除できます。') + '</p>' : ""}${pending ? `<div role="alert" class="notice">回答が保存されていません。接続を確認して再試行してください。${button("同じ回答を再送する", "retry", true)}</div>` : ""}${
+      )}</div>${!answer ? '<p class="muted question-choice-hint">記号を押すと回答が確定します（即採点）。' + (imageOnly ? '' : '選択肢の文を押すと除外・解除できます。') + '</p>' : ""}${pending ? `<div role="alert" class="notice">回答が保存されていません。接続を確認して再試行してください。${button("同じ回答を再送する", "retry", true)}</div>` : ""}${
       resultVisible && (explanation || choiceExplanations || canEdit)
-        ? `<section class="explanation${resultClass}"><div class="question-edit-heading"><h2>${resultHeading} · 正解：${labels[choiceOrder.indexOf(correct!)]}</h2>${canEdit ? '<button type="button" class="question-edit-control" data-edit-exercise="explanation">解説を編集</button>' : ""}</div>${categoryPath.length ? `<p class="small muted">分類：${categoryPath.map(({ name }) => esc(name)).join(" » ")}</p>` : ""}${explanation ? `<div class="explanation-body">${formatExplanation(explanation)}</div>` : ""}${choiceExplanations ? `<h3 class="choice-explanations-title">選択肢ごとの解説</h3><ul class="choice-explanations">${choiceExplanations}</ul>` : ""}${reconstructionNote ? `<p class="small muted">${esc(reconstructionNote[1])}</p>` : ""}${answer && !session ? '<p class="small">ゲストの回答は保存していません</p>' : ""}</section>`
+        ? `<section class="explanation${resultClass}"><div class="question-edit-heading"><h2>解説</h2>${canEdit ? '<button type="button" class="question-edit-control" data-edit-exercise="explanation">解説を編集</button>' : ""}</div><p class="explanation-verdict">${esc(resultHeading)}（正解：${labels[choiceOrder.indexOf(correct!)]}）</p>${categoryPath.length ? `<p class="small muted">分類：${categoryPath.map(({ name }) => esc(name)).join(" › ")}</p>` : ""}${explanation ? `<div class="explanation-body">${formatExplanation(explanation)}</div>` : ""}${choiceExplanations ? `<h3 class="choice-explanations-title">選択肢ごとの解説</h3><ul class="choice-explanations">${choiceExplanations}</ul>` : ""}${reconstructionNote ? `<p class="small muted">${esc(reconstructionNote[1])}</p>` : ""}${answer && !session ? '<p class="small muted">ゲストの回答は保存していません。</p>' : ""}</section>`
         : ""
-    }${session && q.origin === "ai_original" && explanation ? `<div class="rating" data-rating-question="${esc(q.id)}"><span id="rating-label">このAI問題を評価</span><div class="rating-stars" role="group" aria-labelledby="rating-label">${[1, 2, 3, 4, 5].map((n) => `<button type="button" class="rating-star" data-rating="${n}" aria-label="${n}点" aria-pressed="false">☆</button>`).join("")}</div><span class="small" id="rating-status" role="status" aria-live="polite"></span></div>` : ""}<div class="actions question-actions${hasNextAction ? " is-sticky" : ""}">${!answer && !revealed ? button("先に正答・解説を見る", "reveal", true) : ""}${hasNextAction ? `<a class="button question-next-cta" href="#practice" data-action="next">${isLast ? "演習を終了" : "次の問題へ"}</a>` : ""}${!isGuestOrLocal ? `<div class="question-exit-actions">${button("中断して保存", "suspend", true)}</div>` : !showPrimaryFinish ? `<div class="question-exit-actions">${button("演習を終了", "end-exercise", true)}</div>` : ""}</div>${canEdit ? '<dialog id="exercise-editor" aria-labelledby="exercise-editor-title"><div class="question-edit-heading"><h2 id="exercise-editor-title">出題内容を編集</h2><button type="button" class="secondary" data-close-exercise-editor>閉じる</button></div><div class="exercise-editor-content"></div></dialog>' : ""}</section>`,
+    }${session && q.origin === "ai_original" && explanation ? `<div class="rating" data-rating-question="${esc(q.id)}"><span id="rating-label">このAI問題を評価</span><div class="rating-stars" role="group" aria-labelledby="rating-label">${[1, 2, 3, 4, 5].map((n) => `<button type="button" class="rating-star" data-rating="${n}" aria-label="${n}点" aria-pressed="false">☆</button>`).join("")}</div><span class="small" id="rating-status" role="status" aria-live="polite"></span></div>` : ""}<div class="actions question-actions${hasNextAction ? " is-sticky" : ""}">${!answer && !revealed ? button("先に正答・解説を見る", "reveal", true) : ""}${!isGuestOrLocal ? `<div class="question-exit-actions">${button("中断して保存", "suspend", true)}</div>` : !showPrimaryFinish ? `<div class="question-exit-actions">${button("演習を終了", "end-exercise", true)}</div>` : ""}${hasNextAction ? `<a class="button question-next-cta" href="#practice" data-action="next">${isLast ? "演習を終了" : "次の問題へ"}</a>` : ""}</div>${canEdit ? '<dialog id="exercise-editor" aria-labelledby="exercise-editor-title"><div class="question-edit-heading"><h2 id="exercise-editor-title">出題内容を編集</h2><button type="button" class="secondary" data-close-exercise-editor>閉じる</button></div><div class="exercise-editor-content"></div></dialog>' : ""}</section>`,
+    {
+      breadcrumb: [
+        { label: "トップ", href: "#" },
+        { label: "科目A演習問題", href: "#kamoku-a" },
+        { label: "問題演習" },
+      ],
+      wide: true,
+    },
   );
   const questionPanel = document.querySelector<HTMLElement>(".question")!;
   bindQuestionUnderlines(questionPanel, item);
@@ -1405,6 +1730,7 @@ async function adminView(previewId?: string) {
       const trail = categoryTrail(q.category_id);
       return `<tr data-question-id="${esc(q.id)}" data-search="${esc([q.id, q.public_id, q.title, q.body, q.review?.note ?? ""].join(" "))}"><td><div class="admin-question-details">${q.public_id ? `<small class="admin-question-id muted">${esc(q.public_id)}</small>` : ""}<strong class="admin-question-title">${esc(q.title)}</strong><span class="admin-question-source small muted">${esc(q.source || "出典未設定")}</span></div></td><td class="admin-category-cell small">${esc(trail.join(" / ") || "未分類")}</td><td>${q.origin === "ai_original" ? `<div class="admin-question-metrics small"><span>AI難易度 ${esc(adminDifficultyLabel(q.difficulty_assessment))}</span><span class="muted">利用者評価 ${q.rating_average == null ? "未評価" : Number(q.rating_average).toFixed(1)} / ${q.rating_count ?? 0}件</span></div>` : '<span class="small muted">—</span>'}</td><td class="admin-status-cell">${statusCellMarkup(q)}</td><td><div class="admin-question-actions"><button type="button" data-preview="${esc(q.id)}" class="admin-text-action" aria-haspopup="dialog" aria-controls="admin-question-dialog">プレビュー</button><button type="button" data-edit="${esc(q.id)}" class="admin-text-action" aria-haspopup="dialog" aria-controls="admin-question-dialog">確認・編集</button></div></td></tr>`;
     }).join("")}</tbody></table></div></section><dialog id="admin-question-dialog" aria-labelledby="admin-question-dialog-title"><div class="question-edit-heading"><h2 id="admin-question-dialog-title" tabindex="-1"></h2><button type="button" class="secondary admin-dialog-close" data-close-admin-question aria-label="閉じる">×</button></div><div id="editor"></div></dialog>`,
+    { wide: true },
   );
   const major = document.querySelector<HTMLSelectElement>("#admin-major")!;
   const middle = document.querySelector<HTMLSelectElement>("#admin-middle")!;
@@ -2336,19 +2662,30 @@ async function route() {
   }
   await guard(async () => {
     if (path === "b-practice") {
+      setPageMeta(
+        "科目B演習問題｜デタマネ",
+        "データマネジメント試験（仮称）科目Bのケース演習問題。",
+      );
       await renderKamokuB({
-        render,
+        render: (html, opts) => render(html, { wide: Boolean(opts?.wide) }),
         isAdmin: () => admin,
         isLoggedIn: () => Boolean(session),
         isConfigured: () => configured,
         request,
       });
+      scrollToPageTop();
       return;
     }
     cleanupKamokuB();
-    if (path === "practice") {
+    if (path === "kamoku-a") {
       await load();
+      kamokuAHome();
+      scrollToPageTop();
+    } else if (path === "practice") {
+      await load();
+      const willFocusSetup = pendingPracticeSetupFocus;
       practice();
+      if (!willFocusSetup) scrollToPageTop();
     } else if (path === "practice-result") {
       if (!categories.length) await load();
       const saved = loadPracticeResult();
@@ -2364,8 +2701,13 @@ async function route() {
         window.history.replaceState(null, "", "#practice");
         await load();
         practice();
+        scrollToPageTop();
       }
     } else if (path === "glossary") {
+      setPageMeta(
+        "用語集｜デタマネ",
+        "データマネジメント試験の頻出用語を図解付きで確認できる会員向け用語集。",
+      );
       await renderGlossary({
         render,
         isLoggedIn: () => Boolean(session),
@@ -2374,10 +2716,70 @@ async function route() {
         getAccessToken: async () =>
           (await auth?.auth.getSession())?.data.session?.access_token ?? null,
       });
-    } else if (path === "history") await history();
-    else if (path === "admin") await adminView();
-    else if (path === "account") await account();
-    else if (path === "login") {
+      scrollToPageTop();
+    } else if (path === "exam-info") {
+      if (!categories.length) await load();
+      setPageMeta(
+        "試験情報｜デタマネ",
+        "データマネジメント試験（仮称）の試験日程・出題範囲・科目Aの分野構成。",
+      );
+      const majorList = categories
+        .filter((c) => c.level === 1)
+        .map((c) => ({
+          id: c.id,
+          name: c.name,
+          count: publishedQuestionCount(c.id),
+        }));
+      render(renderExamInfoPage(majorList, questions.length));
+      const section = new URLSearchParams(location.hash.split("?")[1] ?? "").get(
+        "section",
+      );
+      if (section === "schedule") {
+        document.getElementById("exam-schedule")?.scrollIntoView({ behavior: "auto", block: "start" });
+      } else if (section === "syllabus") {
+        document.getElementById("exam-syllabus")?.scrollIntoView({ behavior: "auto", block: "start" });
+      } else if (section === "categories") {
+        document.getElementById("exam-categories")?.scrollIntoView({ behavior: "auto", block: "start" });
+      } else {
+        scrollToPageTop();
+      }
+    } else if (path === "policy") {
+      setPageMeta(
+        "問題の作成方針｜デタマネ",
+        "デタマネにおける出題範囲・解説作成・誤り修正の方針ページ。",
+      );
+      render(renderPolicyPage());
+      scrollToPageTop();
+    } else if (path === "report") {
+      setPageMeta(
+        "誤りの報告｜デタマネ",
+        "問題文・正答・解説の誤りや表示崩れの連絡窓口。",
+      );
+      render(renderReportPage());
+      scrollToPageTop();
+    } else if (path === "changelog") {
+      setPageMeta(
+        "更新履歴｜デタマネ",
+        "デタマネの機能追加・不具合修正・問題更新の履歴一覧。",
+      );
+      render(renderChangelogPage());
+      scrollToPageTop();
+    } else if (path === "history") {
+      setPageMeta(
+        "学習履歴｜デタマネ",
+        "科目A・科目Bの回答履歴と分野別の正答状況を確認できます。",
+      );
+      await history();
+      scrollToPageTop();
+    } else if (path === "admin") {
+      setPageMeta("管理者メニュー｜デタマネ", "問題の管理・検品画面。");
+      await adminView();
+      scrollToPageTop();
+    } else if (path === "account") {
+      setPageMeta("マイページ｜デタマネ", "アカウント設定と学習履歴の管理。");
+      await account();
+      scrollToPageTop();
+    } else if (path === "login") {
       if (session && authMode !== "password") {
         window.history.replaceState(null, "", "#practice");
         await load();
@@ -2385,16 +2787,43 @@ async function route() {
       } else {
         loginPage();
       }
-    } else home();
+      scrollToPageTop();
+    } else {
+      home();
+      scrollToPageTop();
+    }
   });
 }
 function bind() {
   bindImageFrames(app);
   document.querySelectorAll<HTMLElement>("[data-focus-setup]").forEach((el) => {
     el.addEventListener("click", () => {
+      resetPracticeConditionsToDefault();
       pendingPracticeSetupFocus = true;
     });
   });
+  document
+    .querySelectorAll<HTMLButtonElement>("[data-category-start]")
+    .forEach((btn) => {
+      btn.addEventListener("click", () =>
+        void guard(async () => {
+          if (busy) return;
+          const categoryId = btn.dataset.categoryStart!;
+          if (!categories.length) await load();
+          selectedCategories = [categoryId];
+          selectedOrigins = questionOrigins.map(([origin]) => origin);
+          randomOrder = true;
+          count = 10;
+          shuffle = false;
+          wrong = false;
+          exercise = null;
+          revealed = null;
+          pending = null;
+          window.history.pushState(null, "", "#practice");
+          await start();
+        }),
+      );
+    });
   document.querySelectorAll<HTMLElement>("[data-action]").forEach(
     (b) =>
       (b.onclick = (event) =>
@@ -2402,7 +2831,46 @@ function bind() {
           if (b instanceof HTMLAnchorElement) event.preventDefault();
           if (busy && pending && b.closest(".question")) return;
           const action = b.dataset.action!;
-          if (action.startsWith("mode-")) {
+          if (action === "quick-start-10") {
+            if (busy) return;
+            if (!categories.length) await load();
+            selectedCategories = categories
+              .filter((c) => c.level === 1)
+              .map((c) => c.id);
+            selectedOrigins = questionOrigins.map(([origin]) => origin);
+            randomOrder = true;
+            count = 10;
+            shuffle = false;
+            wrong = false;
+            exercise = null;
+            revealed = null;
+            pending = null;
+            window.history.pushState(null, "", "#practice");
+            await start();
+          } else if (action === "sidebar-review-wrong") {
+            if (!session) {
+              notice = "間違えた問題の復習にはログインが必要です。";
+              authMode = "login";
+              location.hash = "login";
+              return;
+            }
+            if (!categories.length) await load();
+            selectedCategories = categories
+              .filter((c) => c.level === 1)
+              .map((c) => c.id);
+            selectedOrigins = questionOrigins.map(([origin]) => origin);
+            wrong = true;
+            randomOrder = true;
+            count = 10;
+            exercise = null;
+            revealed = null;
+            pending = null;
+            if (currentRoutePath() === "practice") {
+              practice();
+            } else {
+              location.hash = "practice";
+            }
+          } else if (action.startsWith("mode-")) {
             authMode = action.slice(5);
             authMessage = "";
             loginPage();
@@ -2436,7 +2904,11 @@ function bind() {
             index++;
             revealed = null;
             showQuestion();
-            scrollToQuestionTopOnMobile();
+            if (window.matchMedia("(max-width: 640px)").matches) {
+              scrollToQuestionTopOnMobile();
+            } else {
+              scrollToPageTop();
+            }
           } else if (action === "end-exercise") {
             if (pending)
               throw new Error("回答の保存を完了してから進んでください。");
@@ -2481,11 +2953,13 @@ function bind() {
             exercise = null;
             revealed = null;
             pending = null;
+            resetPracticeConditionsToDefault();
             resetExerciseTimer(false);
             if (location.hash.slice(1).split("?")[0] === "practice-result") {
               location.hash = "practice";
             } else {
               practice();
+              scrollToPageTop();
             }
           } else if (action === "suspend") {
             if (
