@@ -4,6 +4,7 @@ import type {
   GlossaryTerm,
 } from "../model.ts";
 import { imageFrameHtml, renderExplanationMarkdown } from "./markdown.ts";
+import { bindExplanationImageZoom } from "./image-zoom.ts";
 
 export interface GlossaryContext {
   render: (content: string) => void;
@@ -23,21 +24,64 @@ const esc = (v: unknown) =>
   );
 
 let cachedData: GlossaryResponse | null = null;
-let selectedCategory = "all";
+let selectedCategory: string | null = null;
 let searchQuery = "";
 let withDiagramOnly = false;
 let pdfDownloading = false;
-let pdfMessage = "";
-let pdfError = false;
 
 export function resetGlossaryState(): void {
   cachedData = null;
-  selectedCategory = "all";
+  selectedCategory = null;
   searchQuery = "";
   withDiagramOnly = false;
   pdfDownloading = false;
-  pdfMessage = "";
-  pdfError = false;
+}
+
+export async function downloadGlossaryPdf(
+  getAccessToken: () => Promise<string | null>,
+): Promise<void> {
+  if (pdfDownloading) return;
+  pdfDownloading = true;
+  try {
+    const token = await getAccessToken();
+    if (!token) {
+      throw new Error("ログインし直してから再度ダウンロードしてください。");
+    }
+    const res = await fetch("/api/glossary/pdf", {
+      method: "GET",
+      cache: "no-store",
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) {
+      let errMsg = "PDFのダウンロードに失敗しました。";
+      try {
+        const payload = (await res.json()) as { error?: string };
+        if (payload.error) errMsg = payload.error;
+      } catch {
+        // JSON以外は既定メッセージを使用
+      }
+      throw new Error(errMsg);
+    }
+    const blob = await res.blob();
+    const objectUrl = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = objectUrl;
+    link.download = "detamane-glossary.pdf";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+  } finally {
+    pdfDownloading = false;
+  }
+}
+
+function hasActiveCriteria(): boolean {
+  return (
+    selectedCategory !== null ||
+    normalizeText(searchQuery).length > 0 ||
+    withDiagramOnly
+  );
 }
 
 function bindLocalImageFrames(root: ParentNode): void {
@@ -47,14 +91,20 @@ function bindLocalImageFrames(root: ParentNode): void {
       frame.classList.remove("is-loading");
       return;
     }
-    const done = () => frame.classList.remove("is-loading");
+    const done = () => {
+      frame.classList.remove("is-loading");
+      if (img.naturalWidth > 0) {
+        frame.classList.add("is-loaded");
+      }
+    };
     if (img.complete) {
       done();
     } else {
       img.addEventListener("load", done, { once: true });
-      img.addEventListener("error", done, { once: true });
+      img.addEventListener("error", () => frame.classList.remove("is-loading"), { once: true });
     }
   });
+  bindExplanationImageZoom(root);
 }
 
 function normalizeText(value: string): string {
@@ -62,9 +112,14 @@ function normalizeText(value: string): string {
 }
 
 function filterTerms(terms: readonly GlossaryTerm[]): GlossaryTerm[] {
+  if (!hasActiveCriteria()) return [];
   const q = normalizeText(searchQuery);
   return terms.filter((t) => {
-    if (selectedCategory !== "all" && t.category_id !== selectedCategory) {
+    if (
+      selectedCategory !== null &&
+      selectedCategory !== "all" &&
+      t.category_id !== selectedCategory
+    ) {
       return false;
     }
     if (withDiagramOnly && !t.diagram_key) {
@@ -91,48 +146,54 @@ function renderTermCard(
   if (term.reading) metaParts.push(esc(term.reading));
   if (term.english) metaParts.push(esc(term.english));
 
-  return `<article class="card glossary-card" id="glossary-term-${esc(term.id)}" data-term-id="${esc(term.id)}">
-    <div class="glossary-card-head">
-      <div class="glossary-card-title-group">
-        <h3 class="glossary-term-title">${esc(term.term)}</h3>
+  return `<details class="glossary-card" id="glossary-term-${esc(term.id)}" data-term-id="${esc(term.id)}">
+    <summary class="glossary-card-summary">
+      <span class="glossary-term-title">${esc(term.term)}</span>
+      <span class="glossary-summary-indicator" aria-hidden="true"></span>
+    </summary>
+    <div class="glossary-card-body">
+      <div class="glossary-card-head">
         ${metaParts.length ? `<p class="glossary-term-meta">${metaParts.join(" ／ ")}</p>` : ""}
+        <div class="glossary-badges">
+          <span class="glossary-badge is-core">${term.importance === "core" ? "必出" : "関連"}</span>
+          ${term.diagram_key ? '<span class="glossary-badge is-diagram">図解あり</span>' : ""}
+        </div>
       </div>
-      <div class="glossary-badges">
-        <span class="glossary-badge is-core">${term.importance === "core" ? "必出" : "関連"}</span>
-        ${term.diagram_key ? '<span class="glossary-badge is-diagram">図解あり</span>' : ""}
-      </div>
+      <p class="glossary-short-def">${esc(term.short_definition)}</p>
+      ${term.detail_markdown ? `<div class="glossary-detail">${renderExplanationMarkdown(term.detail_markdown)}</div>` : ""}
+      ${
+        term.diagram_key
+          ? `<figure class="glossary-diagram">${imageFrameHtml(
+              `<img class="explanation-diagram-image" src="/api/images/${esc(term.diagram_key)}" alt="${esc(term.term)}の図解" loading="lazy" decoding="async">`,
+            )}</figure>`
+          : ""
+      }
+      ${
+        related.length
+          ? `<div class="glossary-related">
+              <span class="glossary-related-label">関連用語：</span>
+              <div class="glossary-related-list">
+                ${related
+                  .map(
+                    (r) =>
+                      `<button type="button" class="glossary-related-chip" data-glossary-jump="${esc(r.id)}">${esc(r.term)}</button>`,
+                  )
+                  .join("")}
+              </div>
+            </div>`
+          : ""
+      }
     </div>
-    <p class="glossary-short-def">${esc(term.short_definition)}</p>
-    ${term.detail_markdown ? `<div class="glossary-detail">${renderExplanationMarkdown(term.detail_markdown)}</div>` : ""}
-    ${
-      term.diagram_key
-        ? `<figure class="glossary-diagram">${imageFrameHtml(
-            `<img class="explanation-diagram-image" src="/api/images/${esc(term.diagram_key)}" alt="${esc(term.term)}の図解" loading="lazy" decoding="async">`,
-          )}</figure>`
-        : ""
-    }
-    ${
-      related.length
-        ? `<div class="glossary-related">
-            <span class="glossary-related-label">関連用語：</span>
-            <div class="glossary-related-list">
-              ${related
-                .map(
-                  (r) =>
-                    `<button type="button" class="glossary-related-chip" data-glossary-jump="${esc(r.id)}">${esc(r.term)}</button>`,
-                )
-                .join("")}
-            </div>
-          </div>`
-        : ""
-    }
-  </article>`;
+  </details>`;
 }
 
 function renderResultsHtml(
   categories: readonly GlossaryCategory[],
   allTerms: readonly GlossaryTerm[],
 ): { html: string; filteredCount: number } {
+  if (!hasActiveCriteria()) {
+    return { filteredCount: 0, html: "" };
+  }
   const filtered = filterTerms(allTerms);
   if (!filtered.length) {
     return {
@@ -166,7 +227,7 @@ function renderResultsHtml(
 function renderGuestGate(ctx: GlossaryContext): void {
   ctx.render(`<section class="card glossary-gate">
     <span class="glossary-badge is-member">無料会員限定</span>
-    <h1>デタマネ 用語集</h1>
+    <h1>データマネジメント 用語集</h1>
     <p class="glossary-gate-lead">科目Aの全8分野で押さえておきたい必出用語を、図解付きで整理した用語集です。ログイン会員の方はWeb閲覧もPDFダウンロードも無料でご利用いただけます。</p>
     <ul class="glossary-gate-features">
       <li><strong>全8分野を体系的に整理</strong>：ひとこと定義・実務ポイント・関連用語リンクですばやく確認できます。</li>
@@ -192,10 +253,6 @@ function bindGlossaryInteractive(
   const diagramEl = document.getElementById(
     "glossary-diagram-only",
   ) as HTMLInputElement | null;
-  const pdfBtn = document.getElementById(
-    "glossary-pdf-download",
-  ) as HTMLButtonElement | null;
-  const pdfStatusEl = document.getElementById("glossary-pdf-status");
 
   const updateCategoryChips = () => {
     document
@@ -215,14 +272,16 @@ function bindGlossaryInteractive(
     );
     resultsEl.innerHTML = html;
     if (countEl) {
-      countEl.textContent = `${filteredCount} / ${data.terms.length}語を表示`;
+      countEl.textContent = hasActiveCriteria()
+        ? `${filteredCount} / ${data.terms.length}語を表示`
+        : `検索または分野を選択して表示（全${data.terms.length}語）`;
     }
     bindLocalImageFrames(resultsEl);
     bindJumpAndReset(resultsEl);
   };
 
   const resetFilters = () => {
-    selectedCategory = "all";
+    selectedCategory = null;
     searchQuery = "";
     withDiagramOnly = false;
     if (searchEl) searchEl.value = "";
@@ -232,6 +291,13 @@ function bindGlossaryInteractive(
   };
 
   const bindJumpAndReset = (scope: ParentNode) => {
+    scope
+      .querySelectorAll<HTMLDetailsElement>("details.glossary-card")
+      .forEach((details) => {
+        details.addEventListener("toggle", () => {
+          if (details.open) bindLocalImageFrames(details);
+        });
+      });
     scope
       .querySelectorAll<HTMLButtonElement>("[data-glossary-reset]")
       .forEach((btn) => {
@@ -243,9 +309,19 @@ function bindGlossaryInteractive(
         btn.onclick = () => {
           const targetId = btn.dataset.glossaryJump;
           if (!targetId) return;
-          resetFilters();
+          selectedCategory = "all";
+          searchQuery = "";
+          withDiagramOnly = false;
+          if (searchEl) searchEl.value = "";
+          if (diagramEl) diagramEl.checked = false;
+          updateCategoryChips();
+          refreshResults();
           const target = document.getElementById(`glossary-term-${targetId}`);
           if (target) {
+            if (target instanceof HTMLDetailsElement) {
+              target.open = true;
+              bindLocalImageFrames(target);
+            }
             target.scrollIntoView({ behavior: "smooth", block: "center" });
             target.classList.remove("is-highlighted");
             void target.offsetWidth;
@@ -289,65 +365,6 @@ function bindGlossaryInteractive(
     bindLocalImageFrames(resultsEl);
     bindJumpAndReset(resultsEl);
   }
-
-  if (pdfBtn) {
-    pdfBtn.onclick = async () => {
-      if (pdfDownloading) return;
-      pdfDownloading = true;
-      pdfMessage = "PDFを準備しています…";
-      pdfError = false;
-      pdfBtn.disabled = true;
-      if (pdfStatusEl) {
-        pdfStatusEl.textContent = pdfMessage;
-        pdfStatusEl.classList.remove("is-error");
-      }
-      try {
-        const token = await ctx.getAccessToken();
-        if (!token) {
-          throw new Error("ログインし直してから再度ダウンロードしてください。");
-        }
-        const res = await fetch("/api/glossary/pdf", {
-          method: "GET",
-          cache: "no-store",
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        if (!res.ok) {
-          let errMsg = "PDFのダウンロードに失敗しました。";
-          try {
-            const payload = (await res.json()) as { error?: string };
-            if (payload.error) errMsg = payload.error;
-          } catch {
-            // JSON以外は既定メッセージを使用
-          }
-          throw new Error(errMsg);
-        }
-        const blob = await res.blob();
-        const objectUrl = URL.createObjectURL(blob);
-        const link = document.createElement("a");
-        link.href = objectUrl;
-        link.download = "detamane-glossary.pdf";
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
-        window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
-        pdfMessage = "PDFのダウンロードを開始しました。";
-        pdfError = false;
-      } catch (err) {
-        pdfMessage =
-          err instanceof Error
-            ? err.message
-            : "PDFのダウンロードに失敗しました。";
-        pdfError = true;
-      } finally {
-        pdfDownloading = false;
-        pdfBtn.disabled = false;
-        if (pdfStatusEl) {
-          pdfStatusEl.textContent = pdfMessage;
-          pdfStatusEl.classList.toggle("is-error", pdfError);
-        }
-      }
-    };
-  }
 }
 
 export async function renderGlossary(ctx: GlossaryContext): Promise<void> {
@@ -358,14 +375,17 @@ export async function renderGlossary(ctx: GlossaryContext): Promise<void> {
   }
   if (!ctx.isConfigured()) {
     ctx.render(`<section class="card">
-      <h1>デタマネ 用語集</h1>
+      <h1>データマネジメント 用語集</h1>
       <p>用語集はSupabase接続設定後にご利用いただけます。</p>
     </section>`);
     return;
   }
+  selectedCategory = null;
+  searchQuery = "";
+  withDiagramOnly = false;
   if (!cachedData) {
     ctx.render(`<section class="card glossary-loading">
-      <h1>デタマネ 用語集</h1>
+      <h1>データマネジメント 用語集</h1>
       <p class="muted">用語集を読み込んでいます…</p>
     </section>`);
     cachedData = await ctx.request<GlossaryResponse>("glossary");
@@ -376,6 +396,9 @@ export async function renderGlossary(ctx: GlossaryContext): Promise<void> {
     data.categories,
     data.terms,
   );
+  const countText = hasActiveCriteria()
+    ? `${filteredCount} / ${data.terms.length}語を表示`
+    : `検索または分野を選択して表示（全${data.terms.length}語）`;
 
   const chipHtml = [
     `<button type="button" class="glossary-cat-chip${selectedCategory === "all" ? " is-active" : ""}" data-glossary-category="all" aria-pressed="${selectedCategory === "all"}">すべて（${data.terms.length}）</button>`,
@@ -388,21 +411,10 @@ export async function renderGlossary(ctx: GlossaryContext): Promise<void> {
 
   ctx.render(`<div class="section-heading glossary-header">
       <div>
-        <h1>デタマネ 用語集</h1>
-        <p class="muted">科目Aの必出用語 ${data.terms.length}語（うち図解付き ${diagramCount}語）を収録。ログイン会員の方はWeb閲覧・PDFダウンロードともに無料で利用できます。</p>
+        <h1>データマネジメント 用語集</h1>
+        <p class="muted">科目Aの必出用語 ${data.terms.length}語（うち図解付き ${diagramCount}語）を収録。<a href="#glossary-download">PDFダウンロードページ</a>から図解付きPDFをダウンロードできます。</p>
       </div>
     </div>
-    <section class="card glossary-pdf-banner" aria-labelledby="glossary-pdf-title">
-      <div class="glossary-pdf-copy">
-        <span class="glossary-badge is-member">会員限定・無料</span>
-        <h2 id="glossary-pdf-title">図解付き用語集PDF</h2>
-        <p class="muted small">全8分野の用語と図解をA4縦の教材PDFにまとめました。検索・印刷・オフライン復習にご活用ください。</p>
-      </div>
-      <div class="glossary-pdf-actions">
-        <button type="button" id="glossary-pdf-download"${pdfDownloading ? " disabled" : ""}>用語集PDFをダウンロード</button>
-        <p id="glossary-pdf-status" class="small${pdfError ? " is-error" : " muted"}" role="status" aria-live="polite">${esc(pdfMessage)}</p>
-      </div>
-    </section>
     <section class="card glossary-controls" aria-label="用語の検索と絞り込み">
       <div class="glossary-search-row">
         <label class="glossary-search-label" for="glossary-search">キーワード検索</label>
@@ -415,7 +427,7 @@ export async function renderGlossary(ctx: GlossaryContext): Promise<void> {
           <span>図解ありの用語のみ表示</span>
         </label>
         <div class="glossary-filter-meta">
-          <span id="glossary-count" class="small muted">${filteredCount} / ${data.terms.length}語を表示</span>
+          <span id="glossary-count" class="small muted">${countText}</span>
           <button type="button" class="secondary glossary-reset-btn" data-glossary-clear-top>条件リセット</button>
         </div>
       </div>
@@ -423,4 +435,137 @@ export async function renderGlossary(ctx: GlossaryContext): Promise<void> {
     <div id="glossary-results" class="glossary-results">${resultsHtml}</div>`);
 
   bindGlossaryInteractive(ctx, data);
+}
+
+export function renderGlossaryDownload(ctx: GlossaryContext): void {
+  const loggedIn = ctx.isLoggedIn();
+  const isConfigured = ctx.isConfigured();
+
+  const mainBoxHtml = loggedIn
+    ? `<section class="card glossary-dl-box is-member" aria-label="用語集PDFダウンロード">
+        <span class="glossary-badge is-member">無料会員特典・ダウンロード可能</span>
+        <h2>図解付き データマネジメント用語集 PDF</h2>
+        <p class="glossary-dl-desc">全8分野・117語（図解33点付き）／A4縦・印刷対応。下のボタンからPDFファイル（detamane-glossary.pdf）をダウンロードできます。</p>
+        ${
+          !isConfigured
+            ? '<p class="glossary-dl-status is-error small" role="status">PDFダウンロードはSupabase接続設定後にご利用いただけます。</p>'
+            : ""
+        }
+        <div class="actions glossary-dl-actions">
+          <button type="button" id="glossary-download-btn"${!isConfigured ? " disabled" : ""}>用語集PDFをダウンロード</button>
+          <a class="button secondary" href="#glossary">Web用語集を開く</a>
+        </div>
+        <p id="glossary-download-status" class="glossary-dl-status small muted" role="status"></p>
+      </section>`
+    : `<section class="card glossary-dl-box is-guest" aria-label="無料会員登録のご案内">
+        <span class="glossary-badge is-member">無料会員限定</span>
+        <h2>無料会員登録で、図解付き用語集PDFを今すぐダウンロードできます</h2>
+        <p class="glossary-dl-desc">メールアドレスだけの簡単登録（完全無料・クレジットカード不要）。登録後すぐに用語集PDFのダウンロードと、会員向けの学習機能がすべて利用できます。</p>
+        <div class="actions glossary-dl-actions">
+          <a class="button" href="#login?mode=register">無料会員登録する（無料）</a>
+          <a class="button secondary" href="#login?mode=login">すでに会員の方はこちら（ログイン）</a>
+        </div>
+      </section>`;
+
+  const bottomCtaHtml = !loggedIn
+    ? `<section class="card glossary-dl-bottom-cta" aria-label="会員登録のお申し込み">
+        <div class="actions">
+          <a class="button" href="#login?mode=register">メールアドレスだけで無料会員登録する</a>
+          <a class="button secondary" href="#kamoku-a">登録せずに科目Aを試す</a>
+        </div>
+      </section>`
+    : "";
+
+  ctx.render(`<div class="glossary-download-page">
+    <div class="section-heading glossary-header">
+      <div>
+        <h1>データマネジメント 用語集（PDFダウンロード）</h1>
+        <p class="muted">科目Aの全8分野・必出用語117語（うち図解付き33語）をA4縦の教材PDFにまとめました。印刷しての直前復習やオフライン確認にご活用いただけます。</p>
+      </div>
+    </div>
+    ${mainBoxHtml}
+    <section class="glossary-dl-section" aria-labelledby="glossary-benefits-heading">
+      <h2 id="glossary-benefits-heading" class="section-title">無料会員登録するとできること</h2>
+      <div class="glossary-benefits-grid">
+        <article class="glossary-benefit-card">
+          <h3>図解付き用語集PDFを無料ダウンロード</h3>
+          <p>全8分野・117語（図解33点付き）をまとめたA4教材PDFを無料でダウンロード。印刷して書き込んだり、移動中にオフラインで見返したりできます。</p>
+        </article>
+        <article class="glossary-benefit-card">
+          <h3>Web用語集で素早く検索・図解を拡大表示</h3>
+          <p>用語名・読み・英語略称・解説からキーワード検索が可能。アコーディオン形式で必要な用語だけ開いて確認でき、図解はクリックで拡大表示できます。</p>
+        </article>
+        <article class="glossary-benefit-card">
+          <h3>間違えた問題だけをまとめて復習</h3>
+          <p>過去の演習で不正解だった問題を自動記録。苦手な問題だけに絞って解き直せるため、試験直前の弱点対策に役立ちます。</p>
+        </article>
+        <article class="glossary-benefit-card">
+          <h3>学習履歴と分野別正答率を自動保存</h3>
+          <p>科目A・科目Bの回答履歴や分野ごとの正答率を蓄積。自分の弱点分野を把握しながら効率よく学習を進められます。</p>
+        </article>
+      </div>
+    </section>
+    <section class="glossary-dl-section" aria-labelledby="glossary-spec-heading">
+      <h2 id="glossary-spec-heading" class="section-title">PDFの収録内容</h2>
+      <table class="glossary-spec-table">
+        <tbody>
+          <tr>
+            <th scope="row">対象範囲</th>
+            <td>IPAデータマネジメント試験 科目A 全8分野</td>
+          </tr>
+          <tr>
+            <th scope="row">収録語数</th>
+            <td>必出用語 117語（うち図解付き 33語）</td>
+          </tr>
+          <tr>
+            <th scope="row">形式</th>
+            <td>PDF（A4縦・印刷／スマホ閲覧対応）</td>
+          </tr>
+          <tr>
+            <th scope="row">利用料金</th>
+            <td>無料（無料会員登録で利用可能）</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+    ${bottomCtaHtml}
+  </div>`);
+
+  if (!loggedIn || !isConfigured) return;
+
+  const btn = document.getElementById(
+    "glossary-download-btn",
+  ) as HTMLButtonElement | null;
+  const statusEl = document.getElementById("glossary-download-status");
+  if (!btn) return;
+
+  btn.addEventListener("click", async () => {
+    btn.disabled = true;
+    btn.textContent = "準備中…";
+    if (statusEl) {
+      statusEl.classList.remove("is-error");
+      statusEl.textContent = "PDFを準備しています…";
+    }
+    try {
+      await downloadGlossaryPdf(ctx.getAccessToken);
+      if (statusEl) {
+        statusEl.classList.remove("is-error");
+        statusEl.textContent = "ダウンロードを開始しました。";
+      }
+    } catch (error) {
+      const msg =
+        error instanceof Error
+          ? error.message
+          : "PDFのダウンロードに失敗しました。";
+      if (statusEl) {
+        statusEl.classList.add("is-error");
+        statusEl.textContent = msg;
+      }
+    } finally {
+      if (btn.isConnected) {
+        btn.disabled = false;
+        btn.textContent = "用語集PDFをダウンロード";
+      }
+    }
+  });
 }

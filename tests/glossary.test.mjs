@@ -109,3 +109,45 @@ test("GET /api/glossary/pdf は未認証リクエストを 401 で拒否する",
   const res = await worker.fetch(req, env);
   assert.equal(res.status, 401);
 });
+
+test("用語集のタイトルは『データマネジメント 用語集』で初期表示時は一覧が空になる", async () => {
+  const src = await readFile("src/client/glossary.ts", "utf8");
+  assert.ok(!src.includes("<h1>デタマネ 用語集</h1>"));
+  assert.equal(
+    (src.match(/<h1>データマネジメント 用語集<\/h1>/g) ?? []).length,
+    4,
+  );
+  assert.match(src, /let selectedCategory:\s*string \| null = null;/);
+  assert.match(src, /function hasActiveCriteria\(\):\s*boolean/);
+  assert.match(src, /if \(!hasActiveCriteria\(\)\) return \[\];/);
+  assert.match(src, /bindExplanationImageZoom\(root\)/);
+  assert.match(src, /<details class="glossary-card"/);
+  assert.match(src, /<summary class="glossary-card-summary">/);
+  assert.match(src, /target\.open = true;/);
+  assert.ok(!src.includes("glossary-pdf-banner"));
+  assert.match(src, /export async function downloadGlossaryPdf/);
+  assert.match(src, /export function renderGlossaryDownload/);
+  assert.ok(src.includes("#login?mode=register"));
+  assert.ok(src.includes("用語集PDFをダウンロード"));
+  assert.ok(src.includes("無料会員登録するとできること"));
+
+  const mainTs = await readFile("src/client/main.ts", "utf8");
+  assert.ok(!mainTs.includes('data-action="download-glossary-pdf"'));
+  assert.ok(mainTs.includes('href="#glossary">用語集</a>'));
+  assert.ok(
+    mainTs.includes(
+      'href="#glossary-download">（ダウンロード ※無料会員）</a>',
+    ),
+  );
+  assert.ok(mainTs.includes('data-action="sidebar-glossary-download"'));
+  assert.ok(mainTs.includes("downloadGlossaryPdf("));
+  assert.ok(mainTs.includes('path === "glossary-download"'));
+  assert.ok(mainTs.includes("renderGlossaryDownload"));
+  assert.ok(mainTs.includes('modeParam === "register"'));
+
+  const css = await readFile("src/client/style.css", "utf8");
+  assert.match(
+    css,
+    /\.glossary-cat-chip:hover,[\s\S]*?color:\s*#ffffff;/,
+  );
+});

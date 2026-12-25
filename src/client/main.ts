@@ -24,7 +24,13 @@ import { bindWhiteboard, whiteboardToggle } from "./whiteboard.ts";
 import { supplementalChoiceExplanations } from "./choice-explanations.ts";
 import { likelihoodLabels, questionLikelihood } from "./question-likelihood.ts";
 import { imageFrameHtml, renderExplanationMarkdown, renderQuestionBodyMarkdown } from "./markdown.ts";
-import { renderGlossary, resetGlossaryState } from "./glossary.ts";
+import { bindExplanationImageZoom, closeImageZoomModal } from "./image-zoom.ts";
+import {
+  downloadGlossaryPdf,
+  renderGlossary,
+  renderGlossaryDownload,
+  resetGlossaryState,
+} from "./glossary.ts";
 import {
   clearPracticeResult,
   loadPracticeResult,
@@ -242,6 +248,7 @@ function defaultBreadcrumb(): BreadcrumbItem[] {
   const labelsByPath: Record<string, string> = {
     "b-practice": "科目B演習問題",
     glossary: "用語集",
+    "glossary-download": "用語集ダウンロード",
     history: "学習履歴",
     account: "マイページ",
     admin: "管理者メニュー",
@@ -279,7 +286,10 @@ function sidebar() {
         <li><a href="#b-practice">科目B演習問題</a></li>
         <li><a href="${session ? "#practice" : "#login"}" data-action="sidebar-review-wrong">間違えた問題の復習</a></li>
         <li><a href="#history">学習履歴</a></li>
-        <li><a href="#glossary">用語集</a></li>
+        <li class="sidebar-glossary-row">
+          <a class="sidebar-glossary-main" href="#glossary">用語集</a>
+          <a class="sidebar-glossary-dl"${session ? ' data-action="sidebar-glossary-download"' : ""} href="#glossary-download">（ダウンロード ※無料会員）</a>
+        </li>
       </ul>
     </section>
     <section class="sidebar-group">
@@ -2298,6 +2308,7 @@ function bindImageFrames(root: ParentNode) {
       { once: true },
     );
   });
+  bindExplanationImageZoom(root);
 }
 
 async function loadAdminImage(q: Question, selector: string) {
@@ -2654,6 +2665,7 @@ async function guard(fn: () => Promise<void>) {
   }
 }
 async function route() {
+  closeImageZoomModal();
   notice = "";
   const path = location.hash.slice(1).split("?")[0];
   if (path !== "practice") {
@@ -2705,10 +2717,24 @@ async function route() {
       }
     } else if (path === "glossary") {
       setPageMeta(
-        "用語集｜デタマネ",
+        "データマネジメント 用語集｜デタマネ",
         "データマネジメント試験の頻出用語を図解付きで確認できる会員向け用語集。",
       );
       await renderGlossary({
+        render,
+        isLoggedIn: () => Boolean(session),
+        isConfigured: () => configured,
+        request,
+        getAccessToken: async () =>
+          (await auth?.auth.getSession())?.data.session?.access_token ?? null,
+      });
+      scrollToPageTop();
+    } else if (path === "glossary-download") {
+      setPageMeta(
+        "データマネジメント 用語集ダウンロード｜デタマネ",
+        "データマネジメント試験の図解付き用語集PDF（全8分野・117語）のダウンロードページ。無料会員登録で用語集PDF・Web用語集・学習履歴・間違い復習が利用できます。",
+      );
+      renderGlossaryDownload({
         render,
         isLoggedIn: () => Boolean(session),
         isConfigured: () => configured,
@@ -2785,6 +2811,19 @@ async function route() {
         await load();
         practice();
       } else {
+        if (authMode !== "password") {
+          const modeParam = new URLSearchParams(
+            location.hash.split("?")[1] ?? "",
+          ).get("mode");
+          if (
+            modeParam === "register" ||
+            modeParam === "login" ||
+            modeParam === "reset"
+          ) {
+            authMode = modeParam;
+            authMessage = "";
+          }
+        }
         loginPage();
       }
       scrollToPageTop();
@@ -2831,7 +2870,31 @@ function bind() {
           if (b instanceof HTMLAnchorElement) event.preventDefault();
           if (busy && pending && b.closest(".question")) return;
           const action = b.dataset.action!;
-          if (action === "quick-start-10") {
+          if (action === "sidebar-glossary-download") {
+            if (!session || !configured) {
+              location.hash = "glossary-download";
+              return;
+            }
+            if (b.dataset.downloading === "1") return;
+            b.dataset.downloading = "1";
+            const originalText = b.textContent ?? "（ダウンロード ※無料会員）";
+            b.textContent = "（準備中…）";
+            try {
+              await downloadGlossaryPdf(
+                async () =>
+                  (await auth?.auth.getSession())?.data.session?.access_token ??
+                  null,
+              );
+            } catch (error) {
+              notice = message(error);
+              alert(notice);
+            } finally {
+              if (b.isConnected) {
+                delete b.dataset.downloading;
+                b.textContent = originalText;
+              }
+            }
+          } else if (action === "quick-start-10") {
             if (busy) return;
             if (!categories.length) await load();
             selectedCategories = categories
